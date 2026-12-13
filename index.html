@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#102a43">
+    <title>نظام الموارد البشرية | الشركة الألفية</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <div class="auth-screen" id="authScreen" hidden></div>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#" data-page="dashboard" aria-label="الرئيسية">
+          <span class="brand-mark">أ</span>
+          <span><strong>الشركة الألفية</strong><small>للخدمات الضريبية والمحاسبية</small></span>
+        </a>
+        <div class="nav-caption">إدارة الشركة</div>
+        <nav class="main-nav" aria-label="التنقل الرئيسي">
+          <button class="nav-link active" data-page="dashboard"><span class="nav-icon">⌂</span>الرئيسية</button>
+          <button class="nav-link" data-page="employees"><span class="nav-icon">♙</span>الموظفون</button>
+          <button class="nav-link" data-page="attendance"><span class="nav-icon">◷</span>الحضور والانصراف</button>
+          <button class="nav-link" data-page="leaves"><span class="nav-icon">▤</span>الإجازات</button>
+          <button class="nav-link" data-page="payroll"><span class="nav-icon">د.ا</span>الرواتب</button>
+          <button class="nav-link" data-page="reports"><span class="nav-icon">▥</span>التقارير</button>
+          <button class="nav-link" data-page="settings"><span class="nav-icon">⚙</span>الإعدادات</button>
+        </nav>
+        <div class="sidebar-footer">
+          <span class="online-dot"></span>
+          <span><strong>نظام الشركة</strong><small>عمّان، الأردن · الدينار الأردني</small></span>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <button class="icon-button mobile-menu" id="menuToggle" aria-label="فتح القائمة">☰</button>
+          <div class="breadcrumb"><span>الشركة الألفية</span><span class="crumb-separator">/</span><strong id="pageTitle">الرئيسية</strong></div>
+          <div class="topbar-actions">
+            <span class="today-label" id="todayLabel"></span>
+            <span class="user-chip"><span class="avatar avatar-small">حع</span><span><strong>حسونة العابد</strong><small>المدير العام</small></span></span>
+            <button class="btn btn-secondary btn-small" id="logoutButton" type="button">تسجيل الخروج</button>
+          </div>
+        </header>
+        <section class="page-content" id="pageContent" aria-live="polite"></section>
+        <footer class="app-footer">الشركة الألفية للخدمات الضريبية والمحاسبية <span>·</span> نظام الموارد البشرية الداخلي</footer>
+      </main>
+    </div>
+    <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+    <script src="app.js"></script>
+  </body>
+</html>
