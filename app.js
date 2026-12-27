@@ -36,7 +36,7 @@
       attendance: [], leaves: [], payroll: [],
       settings: {
         company: "الشركة الألفية للخدمات الضريبية والمحاسبية",
-        city: "عمّان، الأردن", currency: "دينار أردني", overtimeMultiplier: 1.5,
+        city: "عمّان، الأردن", currency: "دينار أردني", overtimeEnabled: true, overtimeMultiplier: 1.5,
         employeeInsuranceRate: 7.5, employerInsuranceRate: 14.25,
         schedule: structuredClone(DEFAULT_SCHEDULE)
       }
@@ -54,17 +54,35 @@
       if (!saved) return initialState();
       const parsed = JSON.parse(saved);
       const defaults = initialState();
-      return {
+      const normalized = {
         employees: Array.isArray(parsed.employees) ? parsed.employees : defaults.employees,
         attendance: Array.isArray(parsed.attendance) ? parsed.attendance : [],
         leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
         payroll: Array.isArray(parsed.payroll) ? parsed.payroll : [],
         settings: { ...defaults.settings, ...(parsed.settings || {}), schedule: { ...defaults.settings.schedule, ...((parsed.settings || {}).schedule || {}) } }
       };
+      normalizeOvertimeState(normalized);
+      return normalized;
     } catch (error) {
       console.error("تعذر تحميل بيانات الموارد البشرية المحفوظة", error);
       return initialState();
     }
+  }
+
+  function normalizeOvertimeState(target) {
+    if (target.settings.overtimeEnabled === undefined) target.settings.overtimeEnabled = true;
+    if (target.settings.overtimeEnabled) return;
+    target.payroll.forEach(pay => {
+      if (!pay.overtimeDisabledSnapshot) {
+        pay.overtimeDisabledSnapshot = {
+          overtimeHours: pay.overtimeHours,
+          overtimePay: pay.overtimePay
+        };
+      }
+      pay.overtimeHours = 0;
+      pay.overtimePay = 0;
+      pay.netPay = roundMoney((Number(pay.baseSalary) || 0) - (Number(pay.employeeInsurance) || 0) - (Number(pay.incomeTax) || 0) - (Number(pay.otherDeductions) || 0));
+    });
   }
 
   function saveState(nextState = state) {
@@ -114,6 +132,7 @@
   }
 
   function overtimeHours(record) {
+    if (!state.settings.overtimeEnabled) return 0;
     if (Number.isFinite(record.overtimeHours)) return record.overtimeHours;
     return calculateOvertime(record);
   }
@@ -299,7 +318,7 @@
           <button class="btn btn-primary" type="submit">＋ تسجيل</button>
         </form>
         <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الإضافي المحتسب</th><th>ملاحظة</th><th>إجراء</th></tr></thead><tbody>${rows}</tbody></table></div>
-        <div class="summary-strip"><span>الإضافي يبدأ بعد نهاية الدوام الرسمي حسب اليوم.</span><span>المضاعف: <strong>${state.settings.overtimeMultiplier}×</strong> أجر الساعة العادي</span></div>
+        <div class="summary-strip"><span>${state.settings.overtimeEnabled ? "الإضافي يبدأ بعد نهاية الدوام الرسمي حسب اليوم." : "احتساب الإضافي معطّل؛ السجلات السابقة محفوظة دون احتساب حالي."}</span><span>المضاعف: <strong>${state.settings.overtimeMultiplier}×</strong> أجر الساعة العادي</span></div>
       </section>`;
   }
 
@@ -384,6 +403,7 @@
             <div class="field field-full"><label for="companyName">اسم الشركة</label><input class="input" id="companyName" name="company" value="${escapeHtml(state.settings.company)}" required></div>
             <div class="field"><label for="companyCity">الموقع</label><input class="input" id="companyCity" name="city" value="${escapeHtml(state.settings.city)}"></div>
             <div class="field"><label for="currency">العملة</label><input class="input" id="currency" name="currency" value="${escapeHtml(state.settings.currency)}"></div>
+            <div class="field field-full"><label class="checkbox-label"><input type="checkbox" name="overtimeEnabled" ${state.settings.overtimeEnabled ? "checked" : ""}> تفعيل احتساب الإضافي</label><small class="card-subtitle">عند التعطيل تظهر ساعات الإضافي وبدله بقيمة صفر، مع حفظ السجلات السابقة دون إعادة احتساب حتى إعادة التفعيل.</small></div>
             <div class="field"><label for="overtimeMultiplier">مضاعف الإضافي</label><input class="input" id="overtimeMultiplier" name="overtimeMultiplier" type="number" step="0.05" min="1" value="${Number(state.settings.overtimeMultiplier)}" required></div>
             <div class="field"><label for="employeeInsuranceRate">ضمان الموظف (%)</label><input class="input" id="employeeInsuranceRate" name="employeeInsuranceRate" type="number" step="0.01" min="0" max="100" value="${Number(state.settings.employeeInsuranceRate)}" required></div>
             <div class="field"><label for="employerInsuranceRate">ضمان الشركة (%)</label><input class="input" id="employerInsuranceRate" name="employerInsuranceRate" type="number" step="0.01" min="0" max="100" value="${Number(state.settings.employerInsuranceRate)}" required></div>
@@ -488,7 +508,7 @@
       const duplicate = state.attendance.some(item => item.id !== record.id && item.date === data.date && item.employeeId === data.employeeId);
       if (duplicate) return toast("يوجد سجل حضور لهذا الموظف في التاريخ المحدد.", true);
       Object.assign(record, data);
-      record.overtimeHours = calculateOvertime(record);
+      record.overtimeHours = overtimeHours(record);
       if (!saveState()) return;
       document.querySelector(".modal-backdrop")?.remove(); render(); toast("تم تحديث سجل الحضور.");
     });
@@ -528,7 +548,44 @@
     const settings = state.settings;
     pay.employeeInsurance = roundMoney(pay.baseSalary * Number(pay.employeeInsuranceRate ?? settings.employeeInsuranceRate) / 100);
     pay.employerInsurance = roundMoney(pay.baseSalary * Number(pay.employerInsuranceRate ?? settings.employerInsuranceRate) / 100);
-    pay.netPay = roundMoney(pay.baseSalary + pay.overtimePay - pay.employeeInsurance - pay.incomeTax - pay.otherDeductions);
+    const overtimePay = settings.overtimeEnabled ? pay.overtimePay : 0;
+    pay.netPay = roundMoney(pay.baseSalary + overtimePay - pay.employeeInsurance - pay.incomeTax - pay.otherDeductions);
+  }
+
+  function applyOvertimeSetting(previousEnabled, nextEnabled) {
+    if (previousEnabled === nextEnabled) return;
+    if (!nextEnabled) {
+      state.attendance.forEach(record => {
+        if (!Object.prototype.hasOwnProperty.call(record, "overtimeHours")) {
+          record.overtimeHours = calculateOvertime(record);
+        }
+      });
+      state.payroll.forEach(pay => {
+        if (!pay.overtimeDisabledSnapshot) {
+          pay.overtimeDisabledSnapshot = {
+            overtimeHours: pay.overtimeHours,
+            overtimePay: pay.overtimePay
+          };
+        }
+        pay.overtimeHours = 0;
+        pay.overtimePay = 0;
+        calculatePayroll(pay);
+      });
+      return;
+    }
+
+    state.attendance.forEach(record => {
+      record.overtimeHours = calculateOvertime(record);
+    });
+    state.payroll.forEach(pay => {
+      const employee = employeeById(pay.employeeId);
+      const records = state.attendance.filter(record => record.employeeId === pay.employeeId && monthKey(record.date) === pay.month);
+      const extraHours = roundMoney(records.reduce((sum, record) => sum + overtimeHours(record), 0));
+      pay.overtimeHours = extraHours;
+      pay.overtimePay = roundMoney(extraHours * Number(employee?.hourlyRate || 0) * Number(state.settings.overtimeMultiplier));
+      delete pay.overtimeDisabledSnapshot;
+      calculatePayroll(pay);
+    });
   }
 
   function roundMoney(value) {
@@ -541,7 +598,7 @@
     if (!employees.length) return toast("لا يوجد موظفون نشطون لإنشاء المسير.", true);
     const missingSalary = employees.find(employee => employee.salary == null);
     if (missingSalary) return toast(`أدخل الراتب الأساسي للموظف ${missingSalary.name} قبل إنشاء المسير.`, true);
-    const missingHourlyRate = employees.find(employee => employee.hourlyRate == null &&
+    const missingHourlyRate = state.settings.overtimeEnabled && employees.find(employee => employee.hourlyRate == null &&
       state.attendance.some(record => record.employeeId === employee.id && monthKey(record.date) === month && overtimeHours(record) > 0));
     if (missingHourlyRate) return toast(`أدخل أجر الساعة للموظف ${missingHourlyRate.name} لاحتساب الإضافي.`, true);
     let created = 0;
@@ -628,6 +685,7 @@
         if (!data || !Array.isArray(data.employees) || !Array.isArray(data.attendance) || !Array.isArray(data.leaves) || !Array.isArray(data.payroll) || !data.settings || typeof data.settings !== "object" || Array.isArray(data.settings)) {
           throw new Error("صيغة النسخة الاحتياطية غير مكتملة.");
         }
+        normalizeOvertimeState(data);
         if (!saveState(data)) return;
         state = data;
         render(); toast("تمت استعادة البيانات بنجاح.");
@@ -728,15 +786,19 @@
       const data = new FormData(event.target);
       const result = updateSchedule(data);
       if (result.error) return toast(result.error, true);
+      const previousOvertimeEnabled = state.settings.overtimeEnabled !== false;
+      const nextOvertimeEnabled = data.has("overtimeEnabled");
       state.settings = {
         ...state.settings,
         company: String(data.get("company")).trim(), city: String(data.get("city")).trim(),
         currency: String(data.get("currency")).trim(),
+        overtimeEnabled: nextOvertimeEnabled,
         overtimeMultiplier: Number(data.get("overtimeMultiplier")),
         employeeInsuranceRate: Number(data.get("employeeInsuranceRate")),
         employerInsuranceRate: Number(data.get("employerInsuranceRate")),
         schedule: result.schedule
       };
+      applyOvertimeSetting(previousOvertimeEnabled, nextOvertimeEnabled);
       if (!saveState()) return;
       render(); toast("تم حفظ إعدادات الشركة.");
     } else if (event.target.id === "managerPasswordForm") {
