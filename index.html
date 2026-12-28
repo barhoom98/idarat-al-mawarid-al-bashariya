@@ -440,6 +440,7 @@ const DEFAULTS = {
   schedule: { 6: { on: true, start: '08:30', end: '17:30' }, 0: { on: true, start: '08:30', end: '17:30' }, 1: { on: true, start: '08:30', end: '17:30' }, 2: { on: true, start: '08:30', end: '17:30' }, 3: { on: true, start: '08:30', end: '17:30' }, 4: { on: true, start: '08:30', end: '14:30' }, 5: { on: false, start: '08:30', end: '14:30' } },
   remind_hour: 9, // task reminders (push to the manager's devices) go out at this hour, Amman time, the day before
   grace: 15, ot_min: 15, punch_gap: 10, ot_rate: 1.25, ot_rate_off: 1.5, day_divisor: 30, hour_divisor: 8,
+  ot_enabled: true,
   ssc_emp: 7.5, ssc_er: 14.25, ssc_cap: 3733, // 2026 cap set by the Social Security Corporation (yearly)
   ded_absence: true, ded_unpaid: true, ded_late: false,
   fill_missing: true, // a missing punch on a working day takes the scheduled start or end (evalDay)
@@ -490,7 +491,7 @@ function evalDay(ctx, emp, date, today, now) {
   if (!res.mark && sc.type === 'work' && fieldPeriodOn(emp, date)) { res.mark = 'field'; res.fieldStanding = true; if (!res.note) res.note = 'عمل خارجي دائم'; }
   if (res.mark === 'field') { res.status = date > today ? 'future' : 'field'; return res; }
   if (sc.type !== 'work') {
-    if (res.worked > 0) { res.status = 'offwork'; res.otOff = res.worked >= st.ot_min ? res.worked : 0; }
+    if (res.worked > 0) { res.status = 'offwork'; res.otOff = st.ot_enabled !== false && res.worked >= st.ot_min ? res.worked : 0; }
     else if (inT && date <= today) res.status = date === today ? 'inside' : 'missing';
     else res.status = sc.type;
     return res;
@@ -517,7 +518,7 @@ function evalDay(ctx, emp, date, today, now) {
   if (ti > sc.start + st.grace) res.late = ti - sc.start;
   if (!b) { res.status = date === today ? 'inside' : 'missing'; return res; }
   if (to < sc.end) res.early = sc.end - to;
-  if (to - sc.end >= st.ot_min) res.ot = to - sc.end;
+  if (st.ot_enabled !== false && to - sc.end >= st.ot_min) res.ot = to - sc.end;
   res.status = res.late > 0 ? 'late' : 'present';
   return res;
 }
@@ -544,7 +545,7 @@ function payrollRow(ctx, emp, ym, adj, today, now) {
   const basic = Number(emp.basic_salary) || 0, allow = Number(emp.allowances) || 0;
   const daily = st.day_divisor ? basic / st.day_divisor : 0;
   const hourly = st.hour_divisor ? daily / st.hour_divisor : 0;
-  const otPay = (m.ot / 60) * hourly * st.ot_rate + (m.otOff / 60) * hourly * st.ot_rate_off;
+  const otPay = st.ot_enabled === false ? 0 : (m.ot / 60) * hourly * st.ot_rate + (m.otOff / 60) * hourly * st.ot_rate_off;
   const a = adj || {};
   const bonus = Number(a.bonus) || 0;
   const gross = basic + allow + otPay + bonus;
@@ -1044,7 +1045,7 @@ function amountWordsJOD(v) {
 (() => {
   'use strict';
   const MARK = document.querySelector('.brand img').getAttribute('src');
-  const APP_VERSION = '2026.11.25-3';
+  const APP_VERSION = '2026.12.27-1';
   /* Usernames sign in through Supabase Auth as <name>@USER_DOMAIN (a reserved, never-mailed domain); an address with @ is used as is. */
   const USER_DOMAIN = 'users.millennium-hr.invalid';
   const loginEmail = (u) => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u.replace(/\s+/g, '') + '@' + USER_DOMAIN; };
@@ -1930,7 +1931,7 @@ function amountWordsJOD(v) {
     const form = '<form id="cfg-form" data-form="cfg" class="modal-b" style="padding:0">' +
       card('أوقات الدوام', sch, { note: 'الإضافي يُحسب بعد نهاية الدوام. العمل في يوم العطلة يُحسب كله إضافياً.' }) +
       card('بداية التشغيل', '<div class="form-grid"><label class="field"><span>تاريخ بدء احتساب الحضور</span><input type="date" name="start_date" value="' + esc(s.start_date || '') + '"><small>الأيام قبله لا تُحسب غياباً. يتقدّم تلقائياً إذا استوردت حركات أقدم.</small></label></div>') +
-      card('التأخير والوقت الإضافي', '<div class="form-grid">' + num('grace', 'سماح التأخير (دقيقة)', s.grace) + num('ot_min', 'أقل مدة تُحسب إضافياً (دقيقة)', s.ot_min) + num('ot_rate', 'نسبة الإضافي في أيام الدوام', s.ot_rate, 0.05, '1.25 = 125% حسب المادة 59 من قانون العمل') + num('ot_rate_off', 'نسبة الإضافي في العطل', s.ot_rate_off, 0.05, '1.5 = 150%') + num('day_divisor', 'عدد أيام الشهر لحساب أجر اليوم', s.day_divisor) + num('hour_divisor', 'ساعات اليوم لحساب أجر الساعة', s.hour_divisor) + '<div class="full">' + chk('fill_missing', 'إكمال البصمة الناقصة تلقائياً: دخول بلا خروج يُحسب حتى نهاية الدوام، وخروج بلا دخول يُحسب من بدايته', s.fill_missing) + '</div></div>') +
+      card('التأخير والوقت الإضافي', '<div class="form-grid">' + num('grace', 'سماح التأخير (دقيقة)', s.grace) + num('ot_min', 'أقل مدة تُحسب إضافياً (دقيقة)', s.ot_min) + num('ot_rate', 'نسبة الإضافي في أيام الدوام', s.ot_rate, 0.05, '1.25 = 125% حسب المادة 59 من قانون العمل') + num('ot_rate_off', 'نسبة الإضافي في العطل', s.ot_rate_off, 0.05, '1.5 = 150%') + num('day_divisor', 'عدد أيام الشهر لحساب أجر اليوم', s.day_divisor) + num('hour_divisor', 'ساعات اليوم لحساب أجر الساعة', s.hour_divisor) + '<div class="full" style="display:grid;gap:.5rem">' + chk('ot_enabled', 'تفعيل احتساب الوقت الإضافي', s.ot_enabled !== false) + chk('fill_missing', 'إكمال البصمة الناقصة تلقائياً: دخول بلا خروج يُحسب حتى نهاية الدوام، وخروج بلا دخول يُحسب من بدايته', s.fill_missing) + '</div></div>') +
       card('الخصومات والضمان الاجتماعي', '<div class="form-grid">' + num('ssc_emp', 'اقتطاع الموظف %', s.ssc_emp, 0.01) + num('ssc_er', 'حصة الشركة %', s.ssc_er, 0.01) + num('ssc_cap', 'الحد الأعلى للأجر الخاضع (دينار)', s.ssc_cap, 1) + '<div class="full" style="display:grid;gap:.5rem">' + chk('ded_absence', 'خصم يوم الغياب بدون إجازة', s.ded_absence) + chk('ded_unpaid', 'خصم الإجازة بدون راتب', s.ded_unpaid) + chk('ded_late', 'خصم دقائق التأخير والخروج المبكر بأجر الساعة', s.ded_late) + '</div></div>') +
       card('الإجازات', '<div class="form-grid">' + num('annual_leave', 'الإجازة السنوية (يوم)', s.annual_leave) + num('annual_leave_senior', 'السنوية بعد سنوات الخدمة (يوم)', s.annual_leave_senior) + num('senior_years', 'سنوات الخدمة المطلوبة', s.senior_years) + num('sick_leave', 'الإجازة المرضية بأجر (يوم)', s.sick_leave) + '</div>') +
       card('الطباعة', '<div class="form-grid"><div class="field full"><label class="check"><input type="checkbox" name="print_preprinted"' + (s.print_preprinted ? ' checked' : '') + '> أطبع على ورق مروّس جاهز (لا تطبع الترويسة واترك مكانها فارغاً)</label></div>' + num('print_top_mm', 'المسافة العلوية للورق المروّس (ملم)', s.print_top_mm) + '</div>', { note: 'يُطبَّق على نماذج الإجازات وكشوف الرواتب. اتركه بدون تحديد ليطبع النظام ترويسة الشركة وشعارها بنفسه.' }) +
@@ -2953,7 +2954,7 @@ function amountWordsJOD(v) {
       const fd = new FormData(f), s = clean(S.settings);
       WEEK.forEach((d) => { s.schedule[d] = { on: fd.get('on_' + d) === 'on', start: fd.get('start_' + d) || '08:30', end: fd.get('end_' + d) || '17:30' }; });
       ['grace', 'ot_min', 'ot_rate', 'ot_rate_off', 'day_divisor', 'hour_divisor', 'ssc_emp', 'ssc_er', 'ssc_cap', 'annual_leave', 'annual_leave_senior', 'senior_years', 'sick_leave'].forEach((k) => { const v = Number(fd.get(k)); if (Number.isFinite(v)) s[k] = v; });
-      ['ded_absence', 'ded_unpaid', 'ded_late', 'fill_missing', 'print_preprinted'].forEach((k) => (s[k] = fd.get(k) === 'on'));
+      ['ded_absence', 'ded_unpaid', 'ded_late', 'ot_enabled', 'fill_missing', 'print_preprinted'].forEach((k) => (s[k] = fd.get(k) === 'on'));
       { const v = Number(fd.get('print_top_mm')); if (Number.isFinite(v)) s.print_top_mm = v; }
       s.start_date = String(fd.get('start_date') || '');
       if (!s.day_divisor || !s.hour_divisor) return toast('عدد الأيام والساعات يجب أن يكون أكبر من صفر.', true);
