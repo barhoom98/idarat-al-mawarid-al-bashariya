@@ -10,14 +10,17 @@ const stub = `(() => {
     employees: [], leaves: [{ id: 'l1', data: { employee_id: 'emp-05', type: 'annual', status: 'pending', start: '2026-11-08', end: '2026-11-10', days: 3, note: '' } }],
     clients: [{ id: 'c1', data: { name: 'مؤسسة تجريبية للتجارة', kind: 'est', tax_no: '12345678', employee_id: 'emp-02', sales_tax: true, fee: 150 } }],
     tasks: [{ id: 't1', data: { title: 'إقرار ضريبة المبيعات لشهري 9–10', client_id: 'c1', employee_id: 'emp-02', category: 'إقرار ضريبة المبيعات', due: '2026-10-25', priority: 'high', status: 'progress', recur: 'bimonthly' } }],
-    payroll: [], attendance_days: [{ date: '2026-10-26', data: { rec: { 'emp-03': { mark: 'field', note: 'مهمة خارجية' } } } }], punches: [], bridge: [{ id: 'main', key: 'abc123', last_seen: new Date(Date.now() - 120000).toISOString(), device: 'office' }] };
+    payroll: [], attendance_days: [
+      { date: '2026-10-26', data: { rec: { 'emp-03': { mark: 'field', note: 'مهمة خارجية' } } } },
+      { date: '2026-10-25', data: { rec: { 'emp-02': { in: '08:40' }, 'emp-03': { in: '08:41' } } } },
+    ], punches: [], bridge: [{ id: 'main', key: 'abc123', last_seen: new Date(Date.now() - 120000).toISOString(), device: 'office' }] };
   const names = ['المدير العام','موظف أول','موظف ثانٍ','موظف ثالث','موظفة رابعة','موظفة خامسة','موظفة سادسة'];
-  names.forEach((n, i) => T.employees.push({ id: 'emp-0' + (i + 1), data: { annual_days: i === 1 ? 21 : 14, leave_open_balance: i === 1 ? 27 : 0, leave_open_date: '2026-10-31', name: n, title: i ? 'محاسب' : 'المدير العام', phone: i === 6 ? '' : '+962 7 9000 000' + (i + 1), fp_id: String(i + 1), basic_salary: [1000,600,600,600,500,500,500][i], allowances: 30, ssc: true, track: true, active: true, order: i + 1, hire_date: '2022-03-01' } }));
-  T.employees[6].data.field_from = '2026-10-28'; T.employees[6].data.field_to = '2026-12-31'; T.employees[0].data.board = { amount: 1200, tax: 40 }; // a board member: separate statement
+  names.forEach((n, i) => T.employees.push({ id: 'emp-0' + (i + 1), data: { annual_days: i === 1 ? 21 : 14, leave_open_balance: i === 1 ? 27 : 0, leave_open_date: '2026-10-31', name: n, title: i ? 'محاسب' : 'المدير العام', phone: i === 6 ? '' : '+962 7 9000 000' + (i + 1), fp_id: String(i + 1), basic_salary: [1000,600,600,600,500,500,500][i], allowances: 30, ssc: true, track: i !== 6, active: true, order: i + 1, hire_date: '2022-03-01' } }));
+  T.employees[5].data.active = false; T.employees[6].data.field_from = '2026-10-28'; T.employees[6].data.field_to = '2026-12-31'; T.employees[0].data.board = { amount: 1200, tax: 40 }; // inactive employee; field work; board member statement
   for (let i = 1; i <= 450; i++) T.clients.push({ id: 'cx' + i, data: { name: 'عميل ' + i + ' للاختبار', kind: i % 4 ? 'person' : 'company', tax_no: String(9000000 + i), employee_id: '', gst_cycle: '', income_tax: true } }); // an office-sized list of income-tax files
   let seed = 3; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
   for (let d = 1; d <= 27; d++) { const ds = '2026-10-' + pad(d); const dw = new Date(ds + 'T00:00:00Z').getUTCDay(); if (dw === 5 && d !== 23) continue;
-    for (let i = 1; i <= 7; i++) { if (rnd() < 0.05) continue; const a = 8 * 60 + 15 + Math.floor(rnd() * 32); const end = dw === 4 ? 870 : 1050; const b = end + Math.floor(rnd() * 70) - 10;
+    for (let i = 1; i <= 7; i++) { if (rnd() < 0.05) continue; const a = i === 2 ? 520 : i === 3 ? 521 : 8 * 60 + 15 + Math.floor(rnd() * 32); const end = dw === 4 ? 870 : 1050; const b = i === 3 && d === 25 ? 1095 : end + Math.floor(rnd() * 70) - 10;
       T.punches.push({ fp_id: String(i), punched_at: ds + ' ' + pad(Math.floor(a / 60)) + ':' + pad(a % 60) + ':00', source: 'device' });
       if (d < 27) T.punches.push({ fp_id: String(i), punched_at: ds + ' ' + pad(Math.floor(b / 60)) + ':' + pad(b % 60) + ':00', source: 'device' }); } }
   function Q(table) { this.t = table; this.f = []; this.r = null; this.single = false; this.op = 'select'; }
@@ -111,6 +114,42 @@ const stub = `(() => {
       const went = await p.evaluate(() => location.hash === '#clients' && !document.querySelector('.modal') && document.querySelector('#tabbar [data-act="more"]').getAttribute('aria-current') === 'page');
       if (!went) errs.push('phone: «المزيد» did not open the clients page');
     }
+    // annual attendance: active tracked employees only, a 10-minute grace, monthly drill-down and overtime totals
+    await p.goto('http://app.local/#attendance'); await p.waitForTimeout(300);
+    await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="year"]').click());
+    await p.waitForTimeout(200);
+    await p.evaluate(() => { const y = document.getElementById('att-year'); y.value = '2026'; y.dispatchEvent(new Event('change', { bubbles: true })); });
+    await p.waitForFunction(() => document.querySelector('[data-act="att-year-emp"][data-v="emp-02"]'), null, { timeout: 5000 });
+    if (label === 'desktop') {
+      const annual = await p.evaluate(() => {
+        const row = (id) => document.querySelector('tr[data-act="att-year-emp"][data-v="' + id + '"]');
+        return { e2: row('emp-02') && [...row('emp-02').cells].map((c) => c.textContent.trim()), e3: row('emp-03') && [...row('emp-03').cells].map((c) => c.textContent.trim()), hidden: !document.querySelector('[data-act="att-year-emp"][data-v="emp-06"]') && !document.querySelector('[data-act="att-year-emp"][data-v="emp-07"]') };
+      });
+      if (!annual.e2 || annual.e2[5] !== '0' || !annual.e3 || Number(annual.e3[5]) <= 0 || !annual.e3[8] || !annual.hidden)
+        errs.push('desktop: annual summary grace / overtime / employee scope ' + JSON.stringify(annual));
+      await p.evaluate(() => document.querySelector('tr[data-act="att-year-emp"][data-v="emp-03"]').click()); await p.waitForTimeout(250);
+      if (!(await p.textContent('#view')).includes('التفصيل الشهري') || !(await p.textContent('#view')).includes('دقائق التأخير'))
+        errs.push('desktop: annual employee monthly breakdown is missing lateness details');
+      await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="month"]').click());
+      await p.evaluate(() => { const m = document.getElementById('att-month'); m.value = '2026-10'; m.dispatchEvent(new Event('change', { bubbles: true })); }); await p.waitForTimeout(300);
+      const monthLate = await p.$eval('tr[data-act="att-emp"][data-v="emp-03"]', (row) => row.cells[5].textContent.trim());
+      if (monthLate !== '0') errs.push('desktop: annual grace change altered existing monthly lateness (' + monthLate + ')');
+    } else {
+      const annual = await p.evaluate(() => {
+        const card = (id) => document.querySelector('details[data-k="ay:' + id + '"]');
+        return { e2: card('emp-02') && card('emp-02').querySelector('summary').textContent, e3: card('emp-03') && card('emp-03').querySelector('summary').textContent, hidden: !card('emp-06') && !card('emp-07') };
+      });
+      if (!annual.e2 || !annual.e2.includes('تأخير 0 مرة') || !annual.e3 || !/تأخير [1-9]\d* مرة/.test(annual.e3) || !annual.hidden)
+        errs.push('phone: annual summary grace / employee scope ' + JSON.stringify(annual));
+      await p.evaluate(() => { const c = document.querySelector('details[data-k="ay:emp-03"]'); c.open = true; c.querySelector('[data-act="att-year-emp"]').click(); }); await p.waitForTimeout(250);
+      if (!(await p.textContent('#view')).includes('التفصيل الشهري') || !(await p.textContent('#view')).includes('إضافي عادي'))
+        errs.push('phone: annual employee monthly breakdown is missing overtime details');
+    }
+    await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="year"]').click()); await p.waitForTimeout(150);
+    await p.evaluate(() => { const y = document.getElementById('att-year'); y.value = '2027'; y.dispatchEvent(new Event('change', { bubbles: true })); });
+    await p.waitForSelector('[data-act="xlsx-att-year"]');
+    await p.evaluate(() => document.querySelector('[data-act="xlsx-att-year"]').click());
+    await p.waitForFunction(() => window.__dl.includes('كشف-الدوام-السنوي-2027.xlsx'), null, { timeout: 5000 });
     // voice task: speech → form fields → saved task → WhatsApp link to the employee in charge → one-press status
     await p.goto('http://app.local/#tasks'); await p.waitForTimeout(400);
     await p.evaluate(() => document.querySelector(matchMedia('(max-width: 860px)').matches ? '#tabbar [data-act="task-voice"]' : '#view [data-act="task-voice"]').click());
