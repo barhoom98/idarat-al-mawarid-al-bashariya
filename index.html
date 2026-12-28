@@ -523,10 +523,11 @@ function evalDay(ctx, emp, date, today, now) {
   return res;
 }
 function monthSummary(ctx, emp, ym, today, now) {
-  const s = { work: 0, present: 0, absent: 0, leave: 0, unpaid: 0, lateCount: 0, lateMin: 0, earlyMin: 0, ot: 0, otOff: 0, missing: 0, field: 0, offwork: 0, rows: [] };
-  for (const d of monthDays(ym)) {
-    const r = evalDay(ctx, emp, d, today, now);
-    s.rows.push(r);
+  return summarizeAttendanceRows(monthDays(ym).map((d) => evalDay(ctx, emp, d, today, now)));
+}
+function summarizeAttendanceRows(rows) {
+  const s = { work: 0, present: 0, absent: 0, leave: 0, unpaid: 0, lateCount: 0, lateMin: 0, earlyMin: 0, ot: 0, otOff: 0, missing: 0, field: 0, offwork: 0, rows };
+  for (const r of rows) {
     if (r.status === 'na') continue;
     if (r.sc.type === 'work' && r.status !== 'future') s.work++;
     if (['present', 'late', 'inside', 'missing', 'field'].includes(r.status)) s.present++;
@@ -1045,7 +1046,7 @@ function amountWordsJOD(v) {
 (() => {
   'use strict';
   const MARK = document.querySelector('.brand img').getAttribute('src');
-  const APP_VERSION = '2026.12.27-1';
+  const APP_VERSION = '2026.12.28';
   /* Usernames sign in through Supabase Auth as <name>@USER_DOMAIN (a reserved, never-mailed domain); an address with @ is used as is. */
   const USER_DOMAIN = 'users.millennium-hr.invalid';
   const loginEmail = (u) => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u.replace(/\s+/g, '') + '@' + USER_DOMAIN; };
@@ -1447,7 +1448,7 @@ function amountWordsJOD(v) {
     ensureMonth(ym);
     const emps = activeEmps().filter((e) => e.track !== false);
     const sums = emps.map((e) => ({ e, s: monthSummary(c, e, ym, t, now) }));
-    const tools = '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><div class="actions" style="margin-inline-start:auto"><button class="btn btn-primary" data-act="xlsx-att">' + (UI.attEmp && empById(UI.attEmp) ? 'تنزيل تقرير ' + esc(empById(UI.attEmp).name) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div></div>';
+    const tools = '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><div class="actions" style="margin-inline-start:auto"><button class="btn" data-act="xlsx-att-year">كشف 2026 السنوي (Excel)</button><button class="btn btn-primary" data-act="xlsx-att">' + (UI.attEmp && empById(UI.attEmp) ? 'تنزيل تقرير ' + esc(empById(UI.attEmp).name) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div></div>';
     const tot = sums.reduce((a, { s }) => { ['present', 'absent', 'leave', 'lateCount', 'lateMin', 'earlyMin', 'ot', 'otOff', 'missing'].forEach((k) => (a[k] = (a[k] || 0) + s[k])); return a; }, {});
     const tbl = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th class="n">أيام عمل</th><th class="n">حضور</th><th class="n">غياب</th><th class="n">إجازة</th><th class="n">مرات التأخير</th><th class="n">التأخير</th><th class="n">خروج مبكر</th><th class="n">إضافي عادي</th><th class="n">إضافي عطلة</th><th class="n">بصمات ناقصة</th></tr></thead><tbody>' +
       sums.map(({ e, s }) => '<tr class="click' + (UI.attEmp === e.id ? ' sel' : '') + '" data-act="att-emp" data-v="' + esc(e.id) + '"><td>' + esc(e.name) + '</td><td class="n">' + int(s.work) + '</td><td class="n">' + int(s.present) + '</td><td class="n">' + (s.absent ? '<span class="due-bad">' + int(s.absent) + '</span>' : '0') + '</td><td class="n">' + int(s.leave) + '</td><td class="n">' + int(s.lateCount) + '</td><td class="n">' + hm(s.lateMin) + '</td><td class="n">' + hm(s.earlyMin) + '</td><td class="n">' + hm(s.ot) + '</td><td class="n">' + hm(s.otOff) + '</td><td class="n">' + (s.missing ? '<span class="due-warn">' + int(s.missing) + '</span>' : '0') + '</td></tr>').join('') +
@@ -1996,7 +1997,7 @@ function amountWordsJOD(v) {
   }
   function attMonthP(ym, sums, tot) {
     const one = sums.find((x) => x.e.id === UI.attEmp);
-    let out = card('تقرير ' + esc(dMonth(ym)), '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><button class="btn btn-primary" data-act="xlsx-att">' + (one ? 'تقرير ' + esc(firstName(one.e.name)) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div>');
+    let out = card('تقرير ' + esc(dMonth(ym)), '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><button class="btn" data-act="xlsx-att-year">كشف 2026 السنوي (Excel)</button><button class="btn btn-primary" data-act="xlsx-att">' + (one ? 'تقرير ' + esc(firstName(one.e.name)) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div>');
     const grid = (s) => stats([['أيام عمل', s.work == null ? '—' : int(s.work)], ['حضور', int(s.present), 'ok'], ['غياب', int(s.absent), s.absent ? 'bad' : ''], ['إجازة', int(s.leave)], ['مرات التأخير', int(s.lateCount), s.lateCount ? 'warn' : ''], ['التأخير', hm(s.lateMin)], ['خروج مبكر', hm(s.earlyMin)], ['إضافي عادي', hm(s.ot)], ['إضافي عطلة', hm(s.otOff)], ['بصمات ناقصة', int(s.missing), s.missing ? 'warn' : '']]);
     if (one) {
       const days = one.s.rows.filter((r) => r.status !== 'na');
@@ -2568,6 +2569,43 @@ function amountWordsJOD(v) {
     await saveWorkbook(wb, 'تقرير-الحضور-' + ym + (only ? '-' + only.name.replace(/\s+/g, '-') : '') + '.xlsx');
   }
 
+  async function annualAttendanceXlsx() {
+    const from = '2026-01-01', to = '2026-12-28', t = todayStr(), now = nowMin(), c = ctx(), st = S.settings;
+    const emps = activeEmps().filter((e) => e.track !== false);
+    if (!emps.length) { toast('لا يوجد موظفون لعرضهم.', true); return; }
+    const start = st.start_date && st.start_date > from ? st.start_date : from;
+    const data = emps.map((e) => {
+      const rows = [];
+      for (let d = from; d <= to; d = addDays(d, 1)) rows.push(evalDay(c, e, d, t, now));
+      return { e, s: summarizeAttendanceRows(rows), rows };
+    });
+    let wb;
+    try { wb = await newWorkbook(); } catch (e) { excelFail(); return; }
+    const period = 'من ' + dmy(from) + ' إلى ' + dmy(to);
+    const scope = 'الموظفون: ' + emps.length + '     |     بداية احتساب النظام: ' + dmy(start);
+    const sm = reportSheet(wb, 'الملخص السنوي', [25, 16, 16, 17, 20, 19, 19], { title: 'ملخص التأخير والوقت الإضافي لعام 2026', period, scope }, true);
+    const summaryCols = ['الموظف', 'أيام الدوام المحتسبة', 'مرات التأخير', 'دقائق التأخير', 'إضافي أيام الدوام (دقيقة)', 'إضافي العطل (دقيقة)', 'مجموع الإضافي (دقيقة)'];
+    tableHeader(sm, 8, summaryCols);
+    data.forEach(({ e, s }, i) => bodyRow(sm, 9 + i, [e.name, s.work, s.lateCount, s.lateMin, s.ot, s.otOff, s.ot + s.otOff], { center: [2, 3, 4, 5, 6, 7], fill: i % 2 ? RP.ZEBRA : null }));
+    const totalRow = 9 + data.length;
+    bodyRow(sm, totalRow, ['المجموع', ...summaryCols.slice(1).map((_, i) => ({ formula: 'SUM(' + colL(i + 2) + '9:' + colL(i + 2) + (totalRow - 1) + ')' }))], { fill: RP.GOLD, font: RP.font({ bold: true }), center: [2, 3, 4, 5, 6, 7] });
+    noteRow(sm, totalRow + 2, summaryCols.length, 'التقرير للفترة المطلوبة، لكن الاحتساب يبدأ من ' + dmy(start) + ' حسب تاريخ بداية الحضور في الإعدادات؛ كما لا تُحتسب الأيام السابقة لتاريخ تعيين الموظف. الأيام غير المسجلة قبل بداية الاحتساب لا تتوفر في هذا الكشف.');
+    signatures(sm, totalRow + 4, [1, 4, 7], ['إعداد: الموارد البشرية', 'تدقيق', 'اعتماد: المدير العام']);
+
+    const detailCols = ['التاريخ', 'اليوم', 'الموظف', 'الحالة', 'دخول', 'خروج', 'تأخير (دقيقة)', 'إضافي دوام (دقيقة)', 'إضافي عطلة (دقيقة)'];
+    const detail = reportSheet(wb, 'التفاصيل اليومية', [14, 14, 25, 18, 12, 12, 17, 19, 20], { title: 'تفاصيل التأخير والوقت الإضافي اليومية', period, scope }, true);
+    tableHeader(detail, 8, detailCols);
+    let row = 9;
+    for (const { e, rows } of data) for (const x of rows) {
+      if (x.status === 'na' || x.status === 'future') continue;
+      const status = (ST[x.status] || ['—'])[0] + (x.status === 'leave' && x.leave ? ' ' + (LEAVE_T[x.leave.type] || '') : '');
+      const fill = x.status === 'offwork' ? RP.GOLD : x.status === 'off' || x.status === 'holiday' ? RP.RED : row % 2 ? RP.ZEBRA : null;
+      bodyRow(detail, row++, [dmy(x.date), DAYNAME[dow(x.date)], e.name, status, x.in ? t12(x.in) : '', x.out ? t12(x.out) : '', x.late, x.ot, x.otOff], { fill, center: [1, 2, 4, 5, 6, 7, 8, 9] });
+    }
+    noteRow(detail, row + 1, detailCols.length, 'التأخير يُحسب بعد سماح ' + int(st.grace) + ' دقيقة وفق إعدادات النظام. دقائق الإضافي مقسمة بين أيام الدوام والعطل الرسمية/الأسبوعية.');
+    await saveWorkbook(wb, 'كشف-التأخير-والإضافي-2026-حتى-28-12.xlsx');
+  }
+
   /* Payroll statement for the selected month. */
   async function payrollXlsx() {
     const ym = UI.payMonth, p = S.payroll[ym] || {}, rows = payRows(ym), st = S.settings;
@@ -2882,6 +2920,7 @@ function amountWordsJOD(v) {
     },
     'xlsx-pay': () => payrollXlsx(),
     'xlsx-att': () => attendanceXlsx(),
+    'xlsx-att-year': () => annualAttendanceXlsx(),
     'xlsx-clients': () => clientsXlsx(),
     'imp-run': () => runImport(),
     'hol-del': async (el) => { const s = clean(S.settings); s.holidays = s.holidays.filter((h) => h.date !== el.dataset.v); try { await put('hr/settings', s); toast('حُذفت العطلة'); } catch (e) { toast(dbMsg(e), true); } },

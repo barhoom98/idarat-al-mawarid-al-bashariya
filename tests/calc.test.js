@@ -6,7 +6,7 @@ const assert = require('assert/strict');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const pure = html.slice(html.indexOf('/*PURE-START*/'), html.indexOf('/*PURE-END*/'));
-const P = new Function(pure + '\nreturn { mergeSettings, evalDay, monthSummary, payrollRow, collapsePunches, fpIds, fieldPeriodOn, parseTaskSpeech, waNumber, amountWordsJOD };')();
+const P = new Function(pure + '\nreturn { mergeSettings, evalDay, monthSummary, summarizeAttendanceRows, payrollRow, collapsePunches, fpIds, fieldPeriodOn, parseTaskSpeech, waNumber, amountWordsJOD };')();
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
@@ -31,6 +31,23 @@ test('normal week: grace, late, missing, early, overtime, work on Friday', () =>
   assert.equal(d('2026-10-06').early, 60);
   assert.equal(d('2026-10-08').ot, 40);
   assert.equal(d('2026-10-09').otOff, 180);
+});
+
+test('attendance summary totals late minutes and separates holiday overtime while excluding untracked dates', () => {
+  const settings = P.mergeSettings({ start_date: '2026-10-27' });
+  const emp = { id: 'e1', name: 'موظف' };
+  const ctx = { settings, leaves: [], days: {
+    '2026-10-26': { rec: { e1: { p: ['09:10', '17:30'] } } },
+    '2026-10-27': { rec: { e1: { p: ['09:10', '17:30'] } } },
+    '2026-10-30': { rec: { e1: { p: ['09:00', '10:00'] } } },
+  } };
+  const rows = ['2026-10-26', '2026-10-27', '2026-10-30'].map((d) => P.evalDay(ctx, emp, d, '2026-12-28', 600));
+  const summary = P.summarizeAttendanceRows(rows);
+  assert.equal(summary.work, 1);
+  assert.equal(summary.lateCount, 1);
+  assert.equal(summary.lateMin, 40);
+  assert.equal(summary.ot, 0);
+  assert.equal(summary.otOff, 60);
 });
 
 test('double presses within punch_gap count once', () => {
