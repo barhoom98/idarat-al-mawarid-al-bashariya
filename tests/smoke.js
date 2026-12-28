@@ -23,6 +23,12 @@ const stub = `(() => {
     for (let i = 1; i <= 7; i++) { if (rnd() < 0.05) continue; const a = i === 2 ? 520 : i === 3 ? 521 : 8 * 60 + 15 + Math.floor(rnd() * 32); const end = dw === 4 ? 870 : 1050; const b = i === 3 && d === 25 ? 1095 : end + Math.floor(rnd() * 70) - 10;
       T.punches.push({ fp_id: String(i), punched_at: ds + ' ' + pad(Math.floor(a / 60)) + ':' + pad(a % 60) + ':00', source: 'device' });
       if (d < 27) T.punches.push({ fp_id: String(i), punched_at: ds + ' ' + pad(Math.floor(b / 60)) + ':' + pad(b % 60) + ':00', source: 'device' }); } }
+  T.punches.push(
+    { fp_id: '2', punched_at: '2026-01-05 08:40:00', source: 'device' },
+    { fp_id: '2', punched_at: '2026-01-05 17:30:00', source: 'device' },
+    { fp_id: '3', punched_at: '2026-01-05 08:41:00', source: 'device' },
+    { fp_id: '3', punched_at: '2026-01-05 18:15:00', source: 'device' },
+  );
   function Q(table) { this.t = table; this.f = []; this.r = null; this.single = false; this.op = 'select'; }
   Q.prototype.select = function () { return this; };
   Q.prototype.eq = function (k, v) { this.f.push((x) => (x[k] ?? (x.data && x.data[k])) === v); return this; };
@@ -125,11 +131,14 @@ const stub = `(() => {
         const row = (id) => document.querySelector('tr[data-act="att-year-emp"][data-v="' + id + '"]');
         return { e2: row('emp-02') && [...row('emp-02').cells].map((c) => c.textContent.trim()), e3: row('emp-03') && [...row('emp-03').cells].map((c) => c.textContent.trim()), hidden: !document.querySelector('[data-act="att-year-emp"][data-v="emp-06"]') && !document.querySelector('[data-act="att-year-emp"][data-v="emp-07"]') };
       });
-      if (!annual.e2 || annual.e2[5] !== '0' || !annual.e3 || Number(annual.e3[5]) <= 0 || !annual.e3[8] || !annual.hidden)
+      if (!annual.e2 || annual.e2[5] !== '0' || !annual.e3 || Number(annual.e3[5]) <= 0 || !annual.e3[8] || !annual.hidden || !(await p.textContent('#view')).includes('أقدم سجل حضور محفوظ لهذه السنة هو'))
         errs.push('desktop: annual summary grace / overtime / employee scope ' + JSON.stringify(annual));
       await p.evaluate(() => document.querySelector('tr[data-act="att-year-emp"][data-v="emp-03"]').click()); await p.waitForTimeout(250);
       if (!(await p.textContent('#view')).includes('التفصيل الشهري') || !(await p.textContent('#view')).includes('دقائق التأخير'))
         errs.push('desktop: annual employee monthly breakdown is missing lateness details');
+      const jan = await p.evaluate(() => { const r = document.querySelector('tr[data-month="2026-01"]'); return r && [...r.cells].map((c) => c.textContent.trim()); });
+      if (!jan || jan[1] !== '23' || jan[5] !== '1' || jan[6] !== '0:11' || jan[7] !== '0:45')
+        errs.push('desktop: January 2026 fingerprint lateness / overtime totals ' + JSON.stringify(jan));
       await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="month"]').click());
       await p.evaluate(() => { const m = document.getElementById('att-month'); m.value = '2026-10'; m.dispatchEvent(new Event('change', { bubbles: true })); }); await p.waitForTimeout(300);
       const monthLate = await p.$eval('tr[data-act="att-emp"][data-v="emp-03"]', (row) => row.cells[5].textContent.trim());
@@ -144,12 +153,17 @@ const stub = `(() => {
       await p.evaluate(() => { const c = document.querySelector('details[data-k="ay:emp-03"]'); c.open = true; c.querySelector('[data-act="att-year-emp"]').click(); }); await p.waitForTimeout(250);
       if (!(await p.textContent('#view')).includes('التفصيل الشهري') || !(await p.textContent('#view')).includes('إضافي عادي'))
         errs.push('phone: annual employee monthly breakdown is missing overtime details');
+      const jan = await p.evaluate(() => { const r = document.querySelector('details[data-k="aym:2026-01"]'); return r && r.querySelector('summary').textContent; });
+      if (!jan || !jan.includes('حضور 1 من 23 يوم') || !jan.includes('تأخير 1 مرة') || !jan.includes('إضافي 0:45'))
+        errs.push('phone: January 2026 fingerprint lateness / overtime totals ' + JSON.stringify(jan));
     }
     await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="year"]').click()); await p.waitForTimeout(150);
     await p.evaluate(() => { const y = document.getElementById('att-year'); y.value = '2027'; y.dispatchEvent(new Event('change', { bubbles: true })); });
-    await p.waitForSelector('[data-act="xlsx-att-year"]');
+    await p.waitForFunction(() => document.querySelector('[data-act="xlsx-att-year"]') && document.querySelector('[data-act="xlsx-att-year"]').disabled && document.querySelector('#view').textContent.includes('لا توجد سجلات بصمة أو تعديلات حضور محفوظة لهذه السنة'), null, { timeout: 5000 });
+    await p.evaluate(() => { const y = document.getElementById('att-year'); y.value = '2026'; y.dispatchEvent(new Event('change', { bubbles: true })); });
+    await p.waitForFunction(() => document.querySelector('[data-act="xlsx-att-year"]') && !document.querySelector('[data-act="xlsx-att-year"]').disabled, null, { timeout: 5000 });
     await p.evaluate(() => document.querySelector('[data-act="xlsx-att-year"]').click());
-    await p.waitForFunction(() => window.__dl.includes('كشف-الدوام-السنوي-2027.xlsx'), null, { timeout: 5000 });
+    await p.waitForFunction(() => window.__dl.includes('كشف-الدوام-السنوي-2026.xlsx'), null, { timeout: 5000 });
     // voice task: speech → form fields → saved task → WhatsApp link to the employee in charge → one-press status
     await p.goto('http://app.local/#tasks'); await p.waitForTimeout(400);
     await p.evaluate(() => document.querySelector(matchMedia('(max-width: 860px)').matches ? '#tabbar [data-act="task-voice"]' : '#view [data-act="task-voice"]').click());
