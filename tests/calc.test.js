@@ -6,7 +6,7 @@ const assert = require('assert/strict');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const pure = html.slice(html.indexOf('/*PURE-START*/'), html.indexOf('/*PURE-END*/'));
-const P = new Function(pure + '\nreturn { mergeSettings, evalDay, monthSummary, summarizeAttendanceRows, payrollRow, collapsePunches, fpIds, fieldPeriodOn, parseTaskSpeech, waNumber, amountWordsJOD };')();
+const P = new Function(pure + '\nreturn { mergeSettings, evalDay, monthSummary, summarizeAttendanceRows, payrollRow, attendanceReportPayroll, collapsePunches, fpIds, fieldPeriodOn, parseTaskSpeech, waNumber, amountWordsJOD };')();
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
@@ -48,6 +48,26 @@ test('attendance summary totals late minutes and separates holiday overtime whil
   assert.equal(summary.lateMin, 40);
   assert.equal(summary.ot, 0);
   assert.equal(summary.otOff, 60);
+});
+
+test('attendance report doubles lateness only and excludes absence and early-departure deductions without changing payroll', () => {
+  const settings = P.mergeSettings({ start_date: '2026-10-04', grace: 15, ded_absence: true, ded_late: true, ssc_emp: 0 });
+  const emp = { id: 'e1', basic_salary: 600, allowances: 0, ssc: false };
+  const ctx = { settings, leaves: [{ employee_id: 'e1', type: 'unpaid', status: 'approved', start: '2026-10-05', end: '2026-10-05' }], days: {
+    '2026-10-04': { rec: { e1: { p: ['08:50', '17:20'] } } },
+    '2026-10-06': { rec: { e1: { p: ['08:30', '17:30'] } } },
+    '2026-10-08': { rec: { e1: { p: ['08:30', '17:30'] } } },
+  } };
+  const payroll = P.payrollRow(ctx, emp, '2026-10', { tax: 5, advance: 2, other: 3 }, '2026-10-08', 1200);
+  assert.equal(payroll.absDed, 20);
+  assert.equal(payroll.unpaidDed, 20);
+  assert.equal(payroll.lateMin, 30); // 20 late + 10 early
+  assert.equal(payroll.lateDed, 1.25); // payroll keeps the existing single-rate calculation
+  assert.equal(payroll.ded, 51.25);
+  const before = JSON.parse(JSON.stringify(payroll));
+  assert.deepEqual(P.attendanceReportPayroll(payroll, 20, true), { lateDed: 1.667, ded: 31.667, net: Math.round((payroll.gross - 31.667) * 1000) / 1000 });
+  assert.deepEqual(payroll, before);
+  assert.deepEqual(P.attendanceReportPayroll(payroll, 20, false), { lateDed: 0, ded: 30, net: Math.round((payroll.gross - 30) * 1000) / 1000 });
 });
 
 test('double presses within punch_gap count once', () => {
