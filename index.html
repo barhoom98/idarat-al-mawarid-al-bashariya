@@ -1046,7 +1046,7 @@ function amountWordsJOD(v) {
 (() => {
   'use strict';
   const MARK = document.querySelector('.brand img').getAttribute('src');
-  const APP_VERSION = '2026.12.28';
+  const APP_VERSION = '2026.12.30-1';
   /* Usernames sign in through Supabase Auth as <name>@USER_DOMAIN (a reserved, never-mailed domain); an address with @ is used as is. */
   const USER_DOMAIN = 'users.millennium-hr.invalid';
   const loginEmail = (u) => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u.replace(/\s+/g, '') + '@' + USER_DOMAIN; };
@@ -1095,7 +1095,7 @@ function amountWordsJOD(v) {
   const S = { status: 'loading', settings: mergeSettings(null), employees: [], days: {}, manual: {}, punches: [], leaves: [], payroll: {}, clients: [], tasks: [], got: {}, olderMonths: {}, bridge: null, user: null, admins: [], loadedFrom: '' };
   const today0 = todayStr();
   const UI = {
-    route: 'home', attTab: 'day', attDate: today0, attMonth: today0.slice(0, 7), attEmp: '', leaveStatus: '', leaveEmp: '', leaveYear: today0.slice(0, 4),
+    route: 'home', attTab: 'day', attDate: today0, attMonth: today0.slice(0, 7), attEmp: '', attYear: today0.slice(0, 4), attYearEmp: '', leaveStatus: '', leaveEmp: '', leaveYear: today0.slice(0, 4),
     payMonth: today0.slice(0, 7), taskStatus: 'open', taskEmp: '', taskClient: '', taskQ: '', clientQ: '', clientEmp: '', clientCycle: '', clientKind: '', empShowInactive: false,
     imp: null, impOrder: 'dmy', impMap: {}, impBusy: false, impProgress: '',
     openK: {}, // folded cards the person opened or closed, by key
@@ -1194,7 +1194,7 @@ function amountWordsJOD(v) {
     }
   }
   async function loadPunches(fromDate, toDate) {
-    const rows = await fetchAll(() => { let q = sb.from('punches').select('fp_id,punched_at,source').gte('punched_at', fromDate + ' 00:00:00').order('punched_at'); if (toDate) q = q.lte('punched_at', toDate + ' 23:59:59'); return q; });
+    const rows = await fetchAll(() => { let q = sb.from('punches').select('fp_id,punched_at,source').gte('punched_at', fromDate + ' 00:00:00').order('punched_at').order('fp_id'); if (toDate) q = q.lte('punched_at', toDate + ' 23:59:59'); return q; });
     rows.forEach(addPunch);
   }
   async function loadManual(fromDate, toDate) {
@@ -1247,6 +1247,21 @@ function amountWordsJOD(v) {
     try { await Promise.all([loadPunches(from, to), loadManual(from, to)]); rebuildDays(); S.olderMonths[ym] = 'ok'; }
     catch (e) { S.olderMonths[ym] = null; toast(dbMsg(e), true); }
     schedule();
+  }
+  const annualLoads = {}, annualLoaded = {}, annualErrors = {};
+  function attendanceYearNeedsLoad(year) { return !!(sb && S.loadedFrom && year + '-01-01' < S.loadedFrom); }
+  async function ensureAttendanceYear(year) {
+    if (!attendanceYearNeedsLoad(year) || annualLoaded[year]) { annualLoaded[year] = true; return true; }
+    if (annualLoads[year]) return annualLoads[year];
+    const from = year + '-01-01', end = year + '-12-31';
+    const to = S.loadedFrom <= end ? addDays(S.loadedFrom, -1) : end;
+    if (to < from) { annualLoaded[year] = true; return true; }
+    annualLoads[year] = Promise.all([loadPunches(from, to), loadManual(from, to)]).then(() => {
+      rebuildDays(); annualLoaded[year] = true; delete annualErrors[year]; return true;
+    }).catch((e) => {
+      annualErrors[year] = dbMsg(e); toast(annualErrors[year], true); return false;
+    }).finally(() => { delete annualLoads[year]; schedule(); });
+    return annualLoads[year];
   }
 
   /* ---------- rendering ---------- */
@@ -1424,9 +1439,10 @@ function amountWordsJOD(v) {
 
   /* ---------- ATTENDANCE ---------- */
   function renderAttendance() {
-    let out = head('الحضور والانصراف', isPhone() ? '' : 'الدوام يُحسب من أول بصمة وآخر بصمة في اليوم. الإضافي يبدأ بعد نهاية الدوام الرسمي.' + (S.settings.fill_missing ? ' البصمة الناقصة تُكمَّل ببداية الدوام أو نهايته.' : ''), seg('att-tab', UI.attTab, [['day', 'يومي'], ['month', 'شهري'], ['import', isPhone() ? 'استيراد' : 'استيراد البصمة']]));
+    let out = head('الحضور والانصراف', isPhone() ? '' : 'الدوام يُحسب من أول بصمة وآخر بصمة في اليوم. الإضافي يبدأ بعد نهاية الدوام الرسمي.' + (S.settings.fill_missing ? ' البصمة الناقصة تُكمَّل ببداية الدوام أو نهايته.' : ''), seg('att-tab', UI.attTab, [['day', 'يومي'], ['month', 'شهري'], ['year', 'سنوي'], ['import', isPhone() ? 'استيراد' : 'استيراد البصمة']]));
     if (!S.employees.length) return out + card('', noEmps());
     if (UI.attTab === 'month') return out + attMonth();
+    if (UI.attTab === 'year') return out + attYear();
     if (UI.attTab === 'import') return out + attImport();
     return out + attDay();
   }
@@ -1435,7 +1451,7 @@ function amountWordsJOD(v) {
     ensureMonth(d.slice(0, 7));
     const emps = activeEmps();
     const rows = emps.map((e) => ({ e, r: evalDay(c, e, d, t, now) }));
-    const tools = '<div class="toolbar"><button class="btn" data-act="att-day" data-v="-1">اليوم السابق</button><label class="field"><span>التاريخ</span><input type="date" id="att-date" data-ch="att-date" value="' + d + '"></label><button class="btn" data-act="att-day" data-v="1">اليوم التالي</button><button class="btn" data-act="att-day" data-v="0">اليوم</button></div>';
+    const tools = '<div class="toolbar"><button class="btn" data-act="att-day" data-v="-1">اليوم السابق</button><label class="field"><span>التاريخ</span><input type="date" id="att-date" data-ch="att-date" value="' + d + '"></label><button class="btn" data-act="att-day" data-v="1">اليوم التالي</button><button class="btn" data-act="att-day" data-v="0">اليوم</button><button class="btn btn-primary" data-act="xlsx-att-day">كشف اليوم (Excel)</button></div>';
     const info = sc.type === 'work' ? 'دوام من <span class="num">' + t12(fromMin(sc.start)) + '</span> إلى <span class="num">' + t12(fromMin(sc.end)) + '</span>' : sc.type === 'holiday' ? 'عطلة رسمية: ' + esc(sc.name) + ' — أي عمل فيها يُحسب إضافياً بنسبة ' + int(S.settings.ot_rate_off * 100) + '%' : 'عطلة أسبوعية — أي عمل فيها يُحسب إضافياً بنسبة ' + int(S.settings.ot_rate_off * 100) + '%';
     const tbl = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>الحالة</th><th>دخول</th><th>خروج</th><th class="n">ساعات العمل</th><th class="n">تأخير</th><th class="n">خروج مبكر</th><th class="n">إضافي</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
       rows.map(({ e, r }) => '<tr><td>' + who(e, e.fp_id ? 'رقم البصمة <span class="num">' + esc(e.fp_id) + '</span>' : '<span class="due-warn">بدون رقم بصمة</span>') + '</td><td>' + chip(ST[r.status] || ['—', ''], r.status === 'leave' ? esc(LEAVE_T[r.leave.type] || '') : '') + (r.manual ? ' <span class="chip plain">يدوي</span>' : '') + (r.filled ? ' <span class="chip plain">بصمة مكمّلة</span>' : '') + '</td><td class="num">' + tAt(r, 'in') + '</td><td class="num">' + tAt(r, 'out') + '</td><td class="n">' + hm(r.worked) + '</td><td class="n">' + (r.late ? '<span class="due-warn">' + hm(r.late) + '</span>' : '—') + '</td><td class="n">' + hm(r.early) + '</td><td class="n">' + (r.ot || r.otOff ? '<b>' + hm(r.ot + r.otOff) + '</b>' + (r.otOff ? ' <small class="muted">(عطلة)</small>' : '') : '—') + '</td><td class="wrap muted">' + esc(r.note) + '</td><td><button class="btn btn-sm" data-act="att-edit" data-emp="' + esc(e.id) + '" data-date="' + d + '">تعديل</button></td></tr>').join('') +
@@ -1448,7 +1464,7 @@ function amountWordsJOD(v) {
     ensureMonth(ym);
     const emps = activeEmps().filter((e) => e.track !== false);
     const sums = emps.map((e) => ({ e, s: monthSummary(c, e, ym, t, now) }));
-    const tools = '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><div class="actions" style="margin-inline-start:auto"><button class="btn" data-act="xlsx-att-year">كشف 2026 السنوي (Excel)</button><button class="btn btn-primary" data-act="xlsx-att">' + (UI.attEmp && empById(UI.attEmp) ? 'تنزيل تقرير ' + esc(empById(UI.attEmp).name) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div></div>';
+    const tools = '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><div class="actions" style="margin-inline-start:auto"><button class="btn" data-act="xlsx-att-year">كشف ' + esc(UI.attYear) + ' السنوي (Excel)</button><button class="btn btn-primary" data-act="xlsx-att">' + (UI.attEmp && empById(UI.attEmp) ? 'تنزيل تقرير ' + esc(empById(UI.attEmp).name) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div></div>';
     const tot = sums.reduce((a, { s }) => { ['present', 'absent', 'leave', 'lateCount', 'lateMin', 'earlyMin', 'ot', 'otOff', 'missing'].forEach((k) => (a[k] = (a[k] || 0) + s[k])); return a; }, {});
     const tbl = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th class="n">أيام عمل</th><th class="n">حضور</th><th class="n">غياب</th><th class="n">إجازة</th><th class="n">مرات التأخير</th><th class="n">التأخير</th><th class="n">خروج مبكر</th><th class="n">إضافي عادي</th><th class="n">إضافي عطلة</th><th class="n">بصمات ناقصة</th></tr></thead><tbody>' +
       sums.map(({ e, s }) => '<tr class="click' + (UI.attEmp === e.id ? ' sel' : '') + '" data-act="att-emp" data-v="' + esc(e.id) + '"><td>' + esc(e.name) + '</td><td class="n">' + int(s.work) + '</td><td class="n">' + int(s.present) + '</td><td class="n">' + (s.absent ? '<span class="due-bad">' + int(s.absent) + '</span>' : '0') + '</td><td class="n">' + int(s.leave) + '</td><td class="n">' + int(s.lateCount) + '</td><td class="n">' + hm(s.lateMin) + '</td><td class="n">' + hm(s.earlyMin) + '</td><td class="n">' + hm(s.ot) + '</td><td class="n">' + hm(s.otOff) + '</td><td class="n">' + (s.missing ? '<span class="due-warn">' + int(s.missing) + '</span>' : '0') + '</td></tr>').join('') +
@@ -1462,6 +1478,76 @@ function amountWordsJOD(v) {
         rows.map((r) => '<tr' + (r.status === 'off' || r.status === 'holiday' ? ' class="off"' : '') + '><td>' + esc(F.day.format(dateObj(r.date))) + '</td><td>' + chip(ST[r.status] || ['—', ''], r.status === 'leave' ? esc(LEAVE_T[r.leave.type] || '') : '') + '</td><td class="num">' + tAt(r, 'in') + '</td><td class="num">' + tAt(r, 'out') + '</td><td class="n">' + hm(r.worked) + '</td><td class="n">' + hm(r.late) + '</td><td class="n">' + hm(r.early) + '</td><td class="n">' + hm(r.ot + r.otOff) + '</td><td class="wrap muted">' + esc(r.note) + '</td><td>' + (r.status === 'future' ? '' : '<button class="btn btn-sm" data-act="att-edit" data-emp="' + esc(pick.e.id) + '" data-date="' + r.date + '">تعديل</button>') + '</td></tr>').join('') + '</tbody></table></div>';
       out += card('تفاصيل ' + esc(pick.e.name), det, { flush: true, actions: '<button class="btn btn-sm" data-act="att-emp" data-v="">إغلاق</button>' });
     } else out += '<p class="note">اضغط على اسم موظف لعرض حضوره يوماً بيوم.</p>';
+    return out;
+  }
+  function attendanceYears() {
+    const current = Number(todayStr().slice(0, 4)), hires = S.employees.map((e) => e.hire_date).filter(Boolean).sort();
+    const firstDate = S.settings.start_date || hires[0] || todayStr(), start = Number(firstDate.slice(0, 4)) || current;
+    const first = Math.min(start, current), years = [];
+    for (let y = current + 1; y >= first; y--) years.push(String(y));
+    return years;
+  }
+  function attendanceYearCoverage(year, emps) {
+    const from = year + '-01-01', to = year + '-12-31';
+    const employeeIds = new Set(emps.map((e) => e.id)), fingerprints = new Set();
+    emps.forEach((e) => fpIds(e.fp_id).forEach((fp) => fingerprints.add(fp)));
+    const punches = S.punches.filter((p) => fingerprints.has(p.fp)).map((p) => p.date);
+    const manual = Object.entries(S.manual).filter(([d, day]) => d >= from && d <= to && day && day.rec && Object.keys(day.rec).some((id) => employeeIds.has(id))).map(([d]) => d);
+    const dates = punches.concat(manual).filter((d) => d >= from && d <= to).sort();
+    return dates[0] || '';
+  }
+  function attendanceYearData(year, emps, today, now, coverageStart) {
+    const c = { ...ctx(), settings: { ...S.settings, grace: 10, start_date: coverageStart } }, from = year + '-01-01', to = year + '-12-31', dates = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
+    return emps.map((e) => {
+      const rows = dates.map((d) => {
+        const row = evalDay(c, e, d, today, now);
+        if (row.late) row.late = Math.max(0, row.late - c.settings.grace);
+        return row;
+      });
+      const months = Array.from({ length: 12 }, (_, i) => {
+        const ym = year + '-' + pad(i + 1);
+        return { ym, s: summarizeAttendanceRows(rows.filter((r) => r.date.slice(0, 7) === ym)) };
+      });
+      return { e, s: summarizeAttendanceRows(rows), rows, months };
+    });
+  }
+  function attendanceTotal(sums) {
+    return sums.reduce((a, { s }) => {
+      ['work', 'present', 'absent', 'leave', 'lateCount', 'lateMin', 'earlyMin', 'ot', 'otOff', 'missing'].forEach((k) => (a[k] = (a[k] || 0) + s[k]));
+      return a;
+    }, {});
+  }
+  function attYear() {
+    const years = attendanceYears();
+    if (!years.includes(UI.attYear)) UI.attYear = years[0];
+    const year = UI.attYear, employees = activeEmps().filter((e) => e.track !== false);
+    const select = '<label class="field"><span>السنة</span><select id="att-year" data-ch="att-year">' + years.map((y) => '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>' + esc(y) + '</option>').join('') + '</select></label>';
+    const busy = !!annualLoads[year], error = annualErrors[year];
+    const tools = '<div class="toolbar">' + select + '<div class="actions" style="margin-inline-start:auto"><button class="btn btn-primary" data-act="xlsx-att-year"' + (busy || error || !attendanceYearCoverage(year, employees) ? ' disabled' : '') + '>تنزيل كشف ' + esc(year) + ' السنوي (Excel)</button></div></div><p class="note" style="margin:.6rem 0 0">تبدأ مراجعة سجلات البصمة من 1 كانون الثاني للسنة المختارة. مهلة السماح 10 دقائق؛ يبدأ احتساب التأخير بعد 8:40 لدوام يبدأ 8:30. هذه المهلة خاصة بالكشف السنوي ولا تغيّر التقرير الشهري أو الرواتب.</p>';
+    if (attendanceYearNeedsLoad(year) && !annualLoaded[year] && !error) {
+      if (!busy) ensureAttendanceYear(year);
+      return card('كشف الدوام السنوي', tools + '<p class="note">جار تحميل بيانات الحضور السابقة للسنة…</p>');
+    }
+    if (error) return card('كشف الدوام السنوي', tools + '<div class="banner bad">' + esc(error) + '<button class="btn btn-sm" data-act="att-year-reload" data-v="' + esc(year) + '">إعادة المحاولة</button></div>');
+    if (!employees.length) return card('كشف الدوام السنوي', tools + '<p class="note">لا يوجد موظفون نشطون مشمولون بمتابعة الدوام.</p>');
+    const from = year + '-01-01', coverage = attendanceYearCoverage(year, employees);
+    if (!coverage) return card('كشف الدوام السنوي', tools + '<div class="banner gold">لا توجد سجلات بصمة أو تعديلات حضور محفوظة لهذه السنة؛ لا يمكن إعداد مجاميع موثوقة.</div>');
+    const coverageStart = coverage > from ? coverage : from;
+    const coverageNote = coverageStart > from ? '<div class="banner gold">أقدم سجل حضور محفوظ لهذه السنة هو ' + esc(dmy(coverageStart)) + '. لا تُحتسب الأيام من 1 كانون الثاني حتى ما قبل هذا التاريخ، لعدم توفر سجلات عنها.</div>' : '';
+    const today = todayStr(), data = attendanceYearData(year, employees, today, nowMin(), coverageStart), tot = attendanceTotal(data);
+    if (isPhone()) return attYearP(year, years, data, tot, coverageNote);
+    const totals = (s) => '<tfoot><tr><td>المجموع</td><td class="n">' + int(s.work) + '</td><td class="n">' + int(s.present) + '</td><td class="n">' + int(s.absent) + '</td><td class="n">' + int(s.leave) + '</td><td class="n">' + int(s.lateCount) + '</td><td class="n">' + hm(s.lateMin) + '</td><td class="n">' + hm(s.earlyMin) + '</td><td class="n">' + hm(s.ot) + '</td><td class="n">' + hm(s.otOff) + '</td><td class="n">' + int(s.missing) + '</td></tr></tfoot>';
+    const rows = data.map(({ e, s }) => '<tr class="click' + (UI.attYearEmp === e.id ? ' sel' : '') + '" data-act="att-year-emp" data-v="' + esc(e.id) + '"><td>' + esc(e.name) + '</td><td class="n">' + int(s.work) + '</td><td class="n">' + int(s.present) + '</td><td class="n">' + int(s.absent) + '</td><td class="n">' + int(s.leave) + '</td><td class="n">' + int(s.lateCount) + '</td><td class="n">' + hm(s.lateMin) + '</td><td class="n">' + hm(s.earlyMin) + '</td><td class="n">' + hm(s.ot) + '</td><td class="n">' + hm(s.otOff) + '</td><td class="n">' + int(s.missing) + '</td></tr>').join('');
+    const summary = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th class="n">أيام الدوام</th><th class="n">حضور</th><th class="n">غياب</th><th class="n">إجازة</th><th class="n">مرات التأخير</th><th class="n">دقائق التأخير</th><th class="n">خروج مبكر</th><th class="n">إضافي عادي</th><th class="n">إضافي عطلة</th><th class="n">بصمات ناقصة</th></tr></thead><tbody>' + rows + '</tbody>' + totals(tot) + '</table></div>';
+    let out = card('كشف الدوام السنوي · ' + esc(year), tools + coverageNote, {}) + card('الملخص السنوي', summary, { flush: true });
+    const selected = data.find((x) => x.e.id === UI.attYearEmp);
+    if (selected) {
+      const monthlyRows = selected.months.map(({ ym, s }) => '<tr data-month="' + esc(ym) + '"><td>' + esc(dMonth(ym)) + '</td><td class="n">' + int(s.work) + '</td><td class="n">' + int(s.present) + '</td><td class="n">' + int(s.absent) + '</td><td class="n">' + int(s.leave) + '</td><td class="n">' + int(s.lateCount) + '</td><td class="n">' + hm(s.lateMin) + '</td><td class="n">' + hm(s.ot) + '</td><td class="n">' + hm(s.otOff) + '</td></tr>').join('');
+      const monthTotals = '<tfoot><tr><td>المجموع</td><td class="n">' + int(selected.s.work) + '</td><td class="n">' + int(selected.s.present) + '</td><td class="n">' + int(selected.s.absent) + '</td><td class="n">' + int(selected.s.leave) + '</td><td class="n">' + int(selected.s.lateCount) + '</td><td class="n">' + hm(selected.s.lateMin) + '</td><td class="n">' + hm(selected.s.ot) + '</td><td class="n">' + hm(selected.s.otOff) + '</td></tr></tfoot>';
+      const monthly = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الشهر</th><th class="n">أيام الدوام</th><th class="n">حضور</th><th class="n">غياب</th><th class="n">إجازة</th><th class="n">مرات التأخير</th><th class="n">دقائق التأخير</th><th class="n">إضافي عادي</th><th class="n">إضافي عطلة</th></tr></thead><tbody>' + monthlyRows + '</tbody>' + monthTotals + '</table></div>';
+      out += card('التفصيل الشهري · ' + esc(selected.e.name), monthly, { flush: true, actions: '<button class="btn btn-sm" data-act="att-year-emp" data-v="">كل الموظفين</button>' });
+    } else out += '<p class="note">اختر اسم موظف لعرض مجاميع الأشهر الاثني عشر.</p>';
     return out;
   }
   function attImport() {
@@ -1982,7 +2068,7 @@ function amountWordsJOD(v) {
     }))) + '<div class="actions" style="margin-top:.7rem"><a class="btn" href="#attendance" data-act="att-tab" data-v="month">التقرير الشهري</a></div>', { flush: true });
     return out;
   }
-  const dayNav = (d) => '<div class="daynav"><button class="btn" data-act="att-day" data-v="-1" aria-label="اليوم السابق">' + ic('back') + '</button><input type="date" id="att-date" data-ch="att-date" value="' + d + '" aria-label="التاريخ"><button class="btn" data-act="att-day" data-v="1" aria-label="اليوم التالي">' + ic('fwd') + '</button><button class="btn" data-act="att-day" data-v="0">اليوم</button></div>';
+  const dayNav = (d) => '<div class="daynav"><button class="btn" data-act="att-day" data-v="-1" aria-label="اليوم السابق">' + ic('back') + '</button><input type="date" id="att-date" data-ch="att-date" value="' + d + '" aria-label="التاريخ"><button class="btn" data-act="att-day" data-v="1" aria-label="اليوم التالي">' + ic('fwd') + '</button><button class="btn" data-act="att-day" data-v="0">اليوم</button><button class="btn btn-primary" data-act="xlsx-att-day">كشف اليوم (Excel)</button></div>';
   function attDayP(d, sc, info, rows) {
     const n = (f) => rows.filter((x) => f(x.r)).length, late = n((r) => r.late > 0), away = n((r) => ['absent', 'notin'].includes(r.status)), lv = n((r) => r.status === 'leave');
     const sum = stats([['حاضر', n((r) => ['present', 'late', 'inside', 'missing', 'field', 'offwork'].includes(r.status)), 'ok'], ['متأخر', late, late ? 'warn' : ''], ['غائب', away, away ? 'bad' : ''], ['إجازة', lv, lv ? 'info' : '']], 'four');
@@ -1997,7 +2083,7 @@ function amountWordsJOD(v) {
   }
   function attMonthP(ym, sums, tot) {
     const one = sums.find((x) => x.e.id === UI.attEmp);
-    let out = card('تقرير ' + esc(dMonth(ym)), '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><button class="btn" data-act="xlsx-att-year">كشف 2026 السنوي (Excel)</button><button class="btn btn-primary" data-act="xlsx-att">' + (one ? 'تقرير ' + esc(firstName(one.e.name)) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div>');
+    let out = card('تقرير ' + esc(dMonth(ym)), '<div class="toolbar"><label class="field"><span>الشهر</span><input type="month" id="att-month" data-ch="att-month" value="' + ym + '"></label><button class="btn" data-act="xlsx-att-year">كشف ' + esc(UI.attYear) + ' السنوي (Excel)</button><button class="btn btn-primary" data-act="xlsx-att">' + (one ? 'تقرير ' + esc(firstName(one.e.name)) + ' (Excel)' : 'تنزيل التقرير (Excel)') + '</button></div>');
     const grid = (s) => stats([['أيام عمل', s.work == null ? '—' : int(s.work)], ['حضور', int(s.present), 'ok'], ['غياب', int(s.absent), s.absent ? 'bad' : ''], ['إجازة', int(s.leave)], ['مرات التأخير', int(s.lateCount), s.lateCount ? 'warn' : ''], ['التأخير', hm(s.lateMin)], ['خروج مبكر', hm(s.earlyMin)], ['إضافي عادي', hm(s.ot)], ['إضافي عطلة', hm(s.otOff)], ['بصمات ناقصة', int(s.missing), s.missing ? 'warn' : '']]);
     if (one) {
       const days = one.s.rows.filter((r) => r.status !== 'na');
@@ -2015,6 +2101,34 @@ function amountWordsJOD(v) {
       more: grid(s) + '<div class="rec-a"><button class="btn btn-primary" data-act="att-emp" data-v="' + esc(e.id) + '">عرض الحضور يوماً بيوم</button></div>',
     })));
     return out + sect('am:total', 'مجموع الموظفين', grid(tot));
+  }
+  function attYearP(year, years, data, tot, coverageNote) {
+    const selected = data.find((x) => x.e.id === UI.attYearEmp);
+    const grid = (s) => stats([
+      ['أيام الدوام', int(s.work)], ['حضور', int(s.present), 'ok'], ['غياب', int(s.absent), s.absent ? 'bad' : ''],
+      ['إجازة', int(s.leave)], ['مرات التأخير', int(s.lateCount), s.lateCount ? 'warn' : ''], ['دقائق التأخير', hm(s.lateMin)],
+      ['خروج مبكر', hm(s.earlyMin)], ['إضافي عادي', hm(s.ot)], ['إضافي عطلة', hm(s.otOff)], ['بصمات ناقصة', int(s.missing), s.missing ? 'warn' : ''],
+    ]);
+    const tools = '<div class="toolbar"><label class="field"><span>السنة</span><select id="att-year" data-ch="att-year">' + years.map((y) => '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>' + esc(y) + '</option>').join('') + '</select></label><button class="btn btn-primary" data-act="xlsx-att-year">تنزيل كشف ' + esc(year) + ' السنوي (Excel)</button></div><p class="note">تبدأ مراجعة سجلات البصمة من 1 كانون الثاني للسنة المختارة. مهلة السماح 10 دقائق؛ يبدأ احتساب التأخير بعد 8:40 لدوام يبدأ 8:30. هذه المهلة خاصة بالكشف السنوي ولا تغيّر التقرير الشهري أو الرواتب.</p>';
+    let out = card('كشف الدوام السنوي · ' + esc(year), tools + coverageNote);
+    if (selected) {
+      out += '<div class="banner"><b>' + esc(selected.e.name) + '</b><button class="btn btn-sm" data-act="att-year-emp" data-v="" style="margin-inline-start:auto">' + ic('back') + 'كل الموظفين</button></div>' + grid(selected.s);
+      const months = recs(selected.months.map(({ ym, s }) => rec({
+        k: 'aym:' + ym,
+        title: esc(dMonth(ym)),
+        sub: 'حضور ' + int(s.present) + ' من ' + int(s.work) + ' يوم · تأخير ' + int(s.lateCount) + ' مرة · إضافي ' + hm(s.ot + s.otOff),
+        end: (s.absent ? '<b class="num due-bad">' + int(s.absent) + '</b><small>غياب</small>' : '') + (s.lateCount ? '<b class="num due-warn">' + int(s.lateCount) + '</b><small>تأخير</small>' : ''),
+        more: grid(s),
+      })));
+      return out + card('التفصيل الشهري', months, { flush: true });
+    }
+    out += recs(data.map(({ e, s }) => rec({
+      k: 'ay:' + e.id, av: e.name, title: esc(shortName(e.name)),
+      sub: 'حضور ' + int(s.present) + ' من ' + int(s.work) + ' يوم · تأخير ' + int(s.lateCount) + ' مرة · إضافي ' + hm(s.ot + s.otOff),
+      end: s.absent ? '<b class="num due-bad">' + int(s.absent) + '</b><small>غياب</small>' : s.lateCount ? '<b class="num due-warn">' + int(s.lateCount) + '</b><small>تأخير</small>' : '',
+      more: grid(s) + '<div class="rec-a"><button class="btn btn-primary" data-act="att-year-emp" data-v="' + esc(e.id) + '">التفصيل الشهري</button></div>',
+    })));
+    return out + sect('ay:total', 'مجموع الموظفين', grid(tot));
   }
   const impMapP = (groups) => recs(groups.map((g) => rec({ title: 'رقم البصمة <span class="num">' + esc(g.fp) + '</span>' + (g.name ? ' — ' + esc(g.name) : ''), sub: '<span class="num">' + int(g.n) + '</span> حركة · ' + dShort(g.from) + ' – ' + dShort(g.to),
     body: '<select id="imp-map-' + esc(g.fp) + '" data-ch="imp-map" data-fp="' + esc(g.fp) + '" aria-label="الموظف في النظام"><option value="">— تجاهل هذا الرقم —</option>' + activeEmps().map((e) => '<option value="' + esc(e.id) + '"' + (UI.impMap[g.fp] === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>').join('') + '</select>' })));
@@ -2517,10 +2631,31 @@ function amountWordsJOD(v) {
     });
   }
   const excelFail = () => toast('تعذّر تحميل أداة Excel. تأكد من الإنترنت ثم أعد المحاولة.', true);
+  function attendancePayrollByEmployee(emps, ym) {
+    const rows = new Map(payRows(ym).map((r) => [r.emp_id, r]));
+    return new Map(emps.map((e) => [e.id, rows.get(e.id) || payrollRow(ctx(), e, ym, null, todayStr(), nowMin())]));
+  }
+  function attendanceDayPay(e, x, monthlyPay) {
+    const st = S.settings, divisor = Number(st.day_divisor) || 0;
+    const basic = Number(monthlyPay.basic) || 0, allow = Number(monthlyPay.allow) || 0, hourly = Number(monthlyPay.hourly) || 0;
+    const daily = divisor ? (basic + allow) / divisor : 0;
+    const absDed = st.ded_absence && x.status === 'absent' && divisor ? basic / divisor : 0;
+    const unpaidDed = st.ded_unpaid && x.status === 'leave' && x.leave && x.leave.type === 'unpaid' && divisor ? basic / divisor : 0;
+    const lateDed = st.ded_late ? ((x.late + x.early) / 60) * hourly : 0;
+    const otPay = st.ot_enabled === false ? 0 : (x.ot / 60) * hourly * st.ot_rate + (x.otOff / 60) * hourly * st.ot_rate_off;
+    const ssc = divisor ? (Number(monthlyPay.ssc) || 0) / divisor : 0;
+    const deductions = absDed + unpaidDed + lateDed;
+    return { hourly: r3(hourly), daily: r3(daily), absDed: r3(absDed), unpaidDed: r3(unpaidDed), lateDed: r3(lateDed), deductions: r3(deductions), otPay: r3(otPay), ssc: r3(ssc), net: r3(daily - deductions + otPay - ssc) };
+  }
+  const attendancePayNote = 'الأجر اليومي = (الراتب الأساسي + العلاوات) ÷ معامل الأيام. أجر الساعة = الأساسي ÷ معامل الأيام ÷ ساعات اليوم. خصم التأخير والخروج المبكر يتبع إعداد الخصم الحالي؛ خصم الغياب/الإجازة بلا راتب يتبع إعداداتهما الحالية. الإضافي = دقائق إضافي الدوام ÷ 60 × أجر الساعة × النسبة، والإضافي في العطل يستخدم نسبة العطل. اقتطاع الضمان اليومي = اقتطاع الضمان الشهري المحسوب على (الأساسي + العلاوات) وبحد السقف ÷ معامل الأيام. صافي اليوم = الأجر اليومي − خصومات اليوم + قيمة الإضافي − اقتطاع الضمان اليومي. لا يوزّع اليومي المكافأة أو الضريبة أو السلف والخصومات الشهرية الأخرى على يوم بعينه؛ تعرض كاملة في ملخص الشهر والسنة.';
+  const attendancePayrollNote = 'أجر الساعة = الأساسي ÷ معامل الأيام ÷ ساعات اليوم. إجمالي المستحقات الشهري = الأساسي + العلاوات + بدل الإضافي + المكافأة. بدل الإضافي في الدوام والعطل يحسب من دقائق الإضافي وأجر الساعة ونسبة كل نوع. الخصومات وصافي الراتب وقيمة الضمان مأخوذة من حساب كشف الرواتب الحالي: الضمان على (الأساسي + العلاوات) حتى السقف، ثم تُطرح الخصومات من إجمالي المستحقات. التقرير السنوي يجمع حسابات الأشهر الاثني عشر للسنة المختارة.';
 
   /* Attendance: dates in sequence, one block per work day, one red row per day off. */
   async function attendanceXlsx() {
-    const ym = UI.attMonth, t = todayStr(), now = nowMin(), c = ctx(), st = S.settings;
+    const ym = UI.attMonth, t = todayStr(), now = nowMin(), st = S.settings;
+    await ensureMonth(ym);
+    if (S.olderMonths[ym] === null) return;
+    const c = ctx();
     const only = UI.attEmp ? empById(UI.attEmp) : null;
     const emps = (only ? [only] : activeEmps()).filter((e) => e.track !== false);
     const from = [ym + '-01', st.start_date || ''].sort().pop();
@@ -2530,11 +2665,14 @@ function amountWordsJOD(v) {
     try { wb = await newWorkbook(); } catch (e) { excelFail(); return; }
     const period = dMonth(ym) + ' (من ' + dmy(days[0]) + ' إلى ' + dmy(days[days.length - 1]) + ')';
     const scope = only ? 'الموظف: ' + only.name : 'الموظفون: الكل (' + emps.length + ')';
-    const ws = reportSheet(wb, 'الحضور', [13, 11, 22, 20, 11, 11, 12, 12, 14, 12, 15, 30], { title: 'تقرير الحضور والانصراف', period, scope }, true);
-    tableHeader(ws, 8, ['التاريخ', 'اليوم', 'الموظف', 'الحالة', 'دخول', 'خروج', 'ساعات العمل', 'تأخير (دقيقة)', 'خروج مبكر (دقيقة)', 'إضافي (دقيقة)', 'إضافي عطلة (دقيقة)', 'ملاحظة']);
+    const pays = attendancePayrollByEmployee(emps, ym), cols = ['التاريخ', 'اليوم', 'الموظف', 'الحالة', 'دخول', 'خروج', 'ساعات العمل', 'تأخير (دقيقة)', 'خروج مبكر (دقيقة)', 'إضافي (دقيقة)', 'إضافي عطلة (دقيقة)', 'أجر الساعة', 'راتب اليوم', 'خصم التأخير/الخروج المبكر', 'خصم غياب/إجازة بلا راتب', 'قيمة الإضافي', 'اقتطاع الضمان اليومي', 'صافي اليوم', 'ملاحظة'];
+    const ws = reportSheet(wb, 'الحضور اليومي', [13, 11, 22, 20, 11, 11, 12, 12, 14, 12, 15, 13, 13, 13, 19, 13, 17, 13, 30], { title: 'تقرير الحضور والانصراف', period, scope }, true);
+    tableHeader(ws, 8, cols);
+    const moneyFmt = {}; [12, 13, 14, 15, 16, 17, 18].forEach((col) => (moneyFmt[col] = MONEY));
     const empRow = (r, d, dn, e, x, fill) => {
       const status = (ST[x.status] || ['—'])[0] + (x.status === 'leave' && x.leave ? ' ' + (LEAVE_T[x.leave.type] || '') : '');
-      const row = bodyRow(ws, r, [dmy(d), dn, e.name, status, x.in ? t12(x.in) : '', x.out ? t12(x.out) : '', x.worked ? hm(x.worked) : '', x.late || 0, x.early || 0, x.ot || 0, x.otOff || 0, [x.note, fillNote(x)].filter(Boolean).join(' · ')], { fill, center: [1, 2, 5, 6, 7, 8, 9, 10, 11], wrap: [12] });
+      const comp = attendanceDayPay(e, x, pays.get(e.id));
+      const row = bodyRow(ws, r, [dmy(d), dn, e.name, status, x.in ? t12(x.in) : '', x.out ? t12(x.out) : '', x.worked ? hm(x.worked) : '', x.late || 0, x.early || 0, x.ot || 0, x.otOff || 0, comp.hourly, comp.daily, comp.lateDed, r3(comp.absDed + comp.unpaidDed), comp.otPay, comp.ssc, comp.net, [x.note, fillNote(x)].filter(Boolean).join(' · ')], { fill, center: [1, 2, 5, 6, 7, 8, 9, 10, 11], wrap: [19], numFmt: moneyFmt });
       if (x.status === 'absent' || x.status === 'notin') row.getCell(4).font = RP.font({ bold: true, color: { argb: 'FFB23B3B' } });
       return r + 1;
     };
@@ -2544,8 +2682,8 @@ function amountWordsJOD(v) {
       const evs = emps.map((e) => ({ e, x: evalDay(c, e, d, t, now) })).filter(({ x }) => x.status !== 'na');
       if (sc.type !== 'work') {
         const label = sc.type === 'holiday' ? 'عطلة رسمية: ' + sc.name : 'يوم ' + dn + ' — عطلة أسبوعية';
-        bodyRow(ws, r, [dmy(d), dn, label, '', '', '', '', '', '', '', '', ''], { fill: RP.RED, font: RP.font({ bold: true, color: { argb: 'FF9C0006' } }), center: [1, 2, 3] });
-        ws.mergeCells(r, 3, r, 12);
+        bodyRow(ws, r, [dmy(d), dn, label, ...Array(cols.length - 3).fill('')], { fill: RP.RED, font: RP.font({ bold: true, color: { argb: 'FF9C0006' } }), center: [1, 2, 3] });
+        ws.mergeCells(r, 3, r, cols.length);
         r++;
         for (const { e, x } of evs) if (x.worked || x.in) r = empRow(r, d, dn, e, x, RP.GOLD);
         continue;
@@ -2554,56 +2692,97 @@ function amountWordsJOD(v) {
       for (const { e, x } of evs) r = empRow(r, d, dn, e, x, null);
       if (r - first > 1) { ws.mergeCells(first, 1, r - 1, 1); ws.mergeCells(first, 2, r - 1, 2); }
     }
-    noteRow(ws, r + 1, 12, 'السطر الأحمر يوم عطلة (الجمعة أو عطلة رسمية)، والسطر الذهبي عمل في يوم عطلة يُحسب إضافياً بنسبة ' + int(st.ot_rate_off * 100) + '%. التأخير يُحسب بعد سماح ' + int(st.grace) + ' دقيقة.' + (st.fill_missing ? ' البصمة الناقصة تُكمَّل ببداية الدوام أو نهايته (مذكور في الملاحظات).' : ''));
+    noteRow(ws, r + 1, cols.length, 'السطر الأحمر يوم عطلة (الجمعة أو عطلة رسمية)، والسطر الذهبي عمل في يوم عطلة يُحسب إضافياً بنسبة ' + int(st.ot_rate_off * 100) + '%. التأخير يُحسب بعد سماح ' + int(st.grace) + ' دقيقة. ' + attendancePayNote + (st.fill_missing ? ' البصمة الناقصة تُكمَّل ببداية الدوام أو نهايته (مذكور في الملاحظات).' : ''));
 
-    const sm = reportSheet(wb, 'الملخص', [24, 11, 10, 10, 10, 12, 13, 15, 13, 15, 12], { title: 'ملخص الحضور الشهري', period, scope }, true);
-    const cols = ['الموظف', 'أيام العمل', 'الحضور', 'الغياب', 'الإجازات', 'مرات التأخير', 'دقائق التأخير', 'دقائق الخروج المبكر', 'دقائق الإضافي', 'دقائق إضافي العطلة', 'بصمات ناقصة'];
-    tableHeader(sm, 8, cols);
+    const summaryCols = ['الموظف', 'أيام العمل', 'الحضور', 'الغياب', 'الإجازات', 'مرات التأخير', 'دقائق التأخير', 'دقائق الخروج المبكر', 'دقائق الإضافي', 'دقائق إضافي العطلة', 'بصمات ناقصة', 'أجر الساعة', 'الراتب الكامل (أساسي + علاوات)', 'إجمالي المستحقات', 'قيمة الإضافي', 'مجموع الخصومات', 'اقتطاع الضمان', 'صافي الراتب'];
+    const sm = reportSheet(wb, 'الملخص', [24, 11, 10, 10, 10, 12, 13, 15, 13, 15, 12, 13, 20, 17, 15, 16, 15, 15], { title: 'ملخص الحضور الشهري', period, scope }, true);
+    tableHeader(sm, 8, summaryCols);
     emps.forEach((e, i) => {
       const m = monthSummary(c, e, ym, t, now);
-      bodyRow(sm, 9 + i, [e.name, m.work, m.present, m.absent, m.leave, m.lateCount, m.lateMin, m.earlyMin, m.ot, m.otOff, m.missing], { center: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], fill: i % 2 ? RP.ZEBRA : null });
+      const p = pays.get(e.id);
+      bodyRow(sm, 9 + i, [e.name, m.work, m.present, m.absent, m.leave, m.lateCount, m.lateMin, m.earlyMin, m.ot, m.otOff, m.missing, p.hourly, r3(p.basic + p.allow), p.gross, p.otPay, p.ded, p.ssc, p.net], { center: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], numFmt: moneyFmt, fill: i % 2 ? RP.ZEBRA : null });
     });
     const tr = 9 + emps.length;
-    bodyRow(sm, tr, ['المجموع', ...cols.slice(1).map((_, k) => ({ formula: 'SUM(' + colL(k + 2) + '9:' + colL(k + 2) + (tr - 1) + ')' }))], { fill: RP.GOLD, font: RP.font({ bold: true }), center: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
-    signatures(sm, tr + 3, [1, 6, 10], ['إعداد: الموارد البشرية', 'تدقيق', 'اعتماد: المدير العام']);
+    bodyRow(sm, tr, ['المجموع', ...summaryCols.slice(1).map((_, k) => k === 10 ? '' : { formula: 'SUM(' + colL(k + 2) + '9:' + colL(k + 2) + (tr - 1) + ')' })], { fill: RP.GOLD, font: RP.font({ bold: true }), center: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], numFmt: moneyFmt });
+    noteRow(sm, tr + 2, summaryCols.length, attendancePayrollNote);
+    signatures(sm, tr + 4, [1, 8, 15], ['إعداد: الموارد البشرية', 'تدقيق', 'اعتماد: المدير العام']);
     await saveWorkbook(wb, 'تقرير-الحضور-' + ym + (only ? '-' + only.name.replace(/\s+/g, '-') : '') + '.xlsx');
   }
 
+  async function attendanceDayXlsx() {
+    const date = UI.attDate, ym = date.slice(0, 7), t = todayStr(), now = nowMin();
+    await ensureMonth(ym);
+    if (S.olderMonths[ym] === null) return;
+    const c = ctx();
+    const emps = activeEmps().filter((e) => e.track !== false);
+    if (!emps.length) { toast('لا يوجد موظفون لمتابعة الدوام.', true); return; }
+    const rows = emps.map((e) => ({ e, x: evalDay(c, e, date, t, now) })).filter(({ x }) => x.status !== 'na');
+    if (!rows.length) { toast('لا يوجد موظفون مشمولون في هذا التاريخ.', true); return; }
+    let wb;
+    try { wb = await newWorkbook(); } catch (e) { excelFail(); return; }
+    const pays = attendancePayrollByEmployee(emps, ym), cols = ['الموظف', 'الحالة', 'دخول', 'خروج', 'ساعات العمل', 'تأخير (دقيقة)', 'خروج مبكر (دقيقة)', 'إضافي دوام (دقيقة)', 'إضافي عطلة (دقيقة)', 'أجر الساعة', 'راتب اليوم', 'خصم التأخير/الخروج المبكر', 'خصم غياب/إجازة بلا راتب', 'قيمة الإضافي', 'اقتطاع الضمان اليومي', 'صافي اليوم', 'ملاحظة'];
+    const scope = 'الموظفون النشطون الخاضعون لمتابعة الدوام (' + emps.length + ')';
+    const ws = reportSheet(wb, 'كشف اليوم', [24, 19, 12, 12, 12, 14, 17, 18, 18, 14, 14, 15, 21, 15, 19, 15, 34], { title: 'كشف الحضور والأجر اليومي', period: dmy(date) + ' · ' + DAYNAME[dow(date)], scope }, true);
+    tableHeader(ws, 8, cols);
+    const moneyFmt = {}; [10, 11, 12, 13, 14, 15, 16].forEach((col) => (moneyFmt[col] = MONEY));
+    rows.forEach(({ e, x }, i) => {
+      const comp = attendanceDayPay(e, x, pays.get(e.id));
+      const status = (ST[x.status] || ['—'])[0] + (x.status === 'leave' && x.leave ? ' ' + (LEAVE_T[x.leave.type] || '') : '');
+      bodyRow(ws, 9 + i, [e.name, status, x.in ? t12(x.in) : '', x.out ? t12(x.out) : '', x.worked ? hm(x.worked) : '', x.late || 0, x.early || 0, x.ot || 0, x.otOff || 0, comp.hourly, comp.daily, comp.lateDed, r3(comp.absDed + comp.unpaidDed), comp.otPay, comp.ssc, comp.net, [x.note, fillNote(x)].filter(Boolean).join(' · ')], { center: [3, 4, 5, 6, 7, 8, 9], numFmt: moneyFmt, wrap: [17], fill: i % 2 ? RP.ZEBRA : null });
+    });
+    const totalRow = 9 + rows.length;
+    bodyRow(ws, totalRow, ['المجموع', ...Array(8).fill(''), '', ...[11, 12, 13, 14, 15, 16].map((col) => ({ formula: 'SUM(' + colL(col) + '9:' + colL(col) + (totalRow - 1) + ')' })), ''], { fill: RP.GOLD, font: RP.font({ bold: true }), numFmt: moneyFmt, center: [1] });
+    noteRow(ws, totalRow + 2, cols.length, attendancePayNote);
+    await saveWorkbook(wb, 'كشف-الحضور-اليومي-' + date + '.xlsx');
+  }
+
   async function annualAttendanceXlsx() {
-    const from = '2026-01-01', to = '2026-12-28', t = todayStr(), now = nowMin(), c = ctx(), st = S.settings;
+    const year = UI.attYear, from = year + '-01-01', to = year + '-12-31', t = todayStr(), now = nowMin();
+    if (!await ensureAttendanceYear(year)) return;
     const emps = activeEmps().filter((e) => e.track !== false);
     if (!emps.length) { toast('لا يوجد موظفون لعرضهم.', true); return; }
-    const start = st.start_date && st.start_date > from ? st.start_date : from;
-    const data = emps.map((e) => {
-      const rows = [];
-      for (let d = from; d <= to; d = addDays(d, 1)) rows.push(evalDay(c, e, d, t, now));
-      return { e, s: summarizeAttendanceRows(rows), rows };
-    });
+    const coverage = attendanceYearCoverage(year, emps);
+    if (!coverage) { toast('لا توجد سجلات بصمة أو تعديلات حضور محفوظة لهذه السنة؛ لا يمكن إعداد كشف موثوق.', true); return; }
+    const start = coverage > from ? coverage : from;
+    const data = attendanceYearData(year, emps, t, now, start);
+    const payrollMonths = Array.from({ length: 12 }, (_, i) => year + '-' + pad(i + 1));
+    const payrollByMonth = new Map(payrollMonths.map((ym) => [ym, attendancePayrollByEmployee(emps, ym)]));
+    const annualPayByEmployee = new Map(data.map(({ e }) => {
+      const monthly = payrollMonths.map((ym) => payrollByMonth.get(ym).get(e.id));
+      const sum = (key) => r3(monthly.reduce((n, p) => n + (Number(p[key]) || 0), 0));
+      return [e.id, { hourly: monthly[0].hourly, full: r3(monthly.reduce((n, p) => n + (Number(p.basic) + Number(p.allow)), 0)), gross: sum('gross'), otPay: sum('otPay'), ded: sum('ded'), ssc: sum('ssc'), net: sum('net') }];
+    }));
     let wb;
     try { wb = await newWorkbook(); } catch (e) { excelFail(); return; }
     const period = 'من ' + dmy(from) + ' إلى ' + dmy(to);
-    const scope = 'الموظفون: ' + emps.length + '     |     بداية احتساب النظام: ' + dmy(start);
-    const sm = reportSheet(wb, 'الملخص السنوي', [25, 16, 16, 17, 20, 19, 19], { title: 'ملخص التأخير والوقت الإضافي لعام 2026', period, scope }, true);
-    const summaryCols = ['الموظف', 'أيام الدوام المحتسبة', 'مرات التأخير', 'دقائق التأخير', 'إضافي أيام الدوام (دقيقة)', 'إضافي العطل (دقيقة)', 'مجموع الإضافي (دقيقة)'];
+    const scope = 'الموظفون: ' + emps.length + '     |     أقدم سجل حضور محفوظ: ' + dmy(start) + '     |     مهلة السماح: 10 دقائق';
+    const summaryCols = ['الموظف', 'أيام الدوام المحتسبة', 'الحضور', 'الغياب', 'الإجازات', 'مرات التأخير', 'دقائق التأخير', 'دقائق الخروج المبكر', 'إضافي أيام الدوام (دقيقة)', 'إضافي العطل (دقيقة)', 'مجموع الإضافي (دقيقة)', 'بصمات ناقصة', 'أجر الساعة', 'الراتب الكامل (أساسي + علاوات)', 'إجمالي المستحقات', 'قيمة الإضافي', 'مجموع الخصومات', 'اقتطاع الضمان', 'صافي الراتب'];
+    const sm = reportSheet(wb, 'الملخص السنوي', [25, 16, 12, 12, 12, 16, 16, 19, 20, 19, 19, 14, 14, 21, 17, 15, 16, 15, 15], { title: 'ملخص الحضور والتأخير والإضافي والرواتب لعام ' + year, period, scope }, true);
     tableHeader(sm, 8, summaryCols);
-    data.forEach(({ e, s }, i) => bodyRow(sm, 9 + i, [e.name, s.work, s.lateCount, s.lateMin, s.ot, s.otOff, s.ot + s.otOff], { center: [2, 3, 4, 5, 6, 7], fill: i % 2 ? RP.ZEBRA : null }));
+    const moneyFmt = {}; [13, 14, 15, 16, 17, 18, 19].forEach((col) => (moneyFmt[col] = MONEY));
+    data.forEach(({ e, s }, i) => {
+      const p = annualPayByEmployee.get(e.id);
+      bodyRow(sm, 9 + i, [e.name, s.work, s.present, s.absent, s.leave, s.lateCount, s.lateMin, s.earlyMin, s.ot, s.otOff, s.ot + s.otOff, s.missing, p.hourly, p.full, p.gross, p.otPay, p.ded, p.ssc, p.net], { center: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], numFmt: moneyFmt, fill: i % 2 ? RP.ZEBRA : null });
+    });
     const totalRow = 9 + data.length;
-    bodyRow(sm, totalRow, ['المجموع', ...summaryCols.slice(1).map((_, i) => ({ formula: 'SUM(' + colL(i + 2) + '9:' + colL(i + 2) + (totalRow - 1) + ')' }))], { fill: RP.GOLD, font: RP.font({ bold: true }), center: [2, 3, 4, 5, 6, 7] });
-    noteRow(sm, totalRow + 2, summaryCols.length, 'التقرير للفترة المطلوبة، لكن الاحتساب يبدأ من ' + dmy(start) + ' حسب تاريخ بداية الحضور في الإعدادات؛ كما لا تُحتسب الأيام السابقة لتاريخ تعيين الموظف. الأيام غير المسجلة قبل بداية الاحتساب لا تتوفر في هذا الكشف.');
-    signatures(sm, totalRow + 4, [1, 4, 7], ['إعداد: الموارد البشرية', 'تدقيق', 'اعتماد: المدير العام']);
+    bodyRow(sm, totalRow, ['المجموع', ...summaryCols.slice(1).map((_, i) => i === 11 ? '' : { formula: 'SUM(' + colL(i + 2) + '9:' + colL(i + 2) + (totalRow - 1) + ')' })], { fill: RP.GOLD, font: RP.font({ bold: true }), center: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], numFmt: moneyFmt });
+    noteRow(sm, totalRow + 2, summaryCols.length, (start > from ? 'لا توجد سجلات محفوظة قبل ' + dmy(start) + '؛ لذلك لا تُحتسب الأيام السابقة كغياب. ' : 'تبدأ مراجعة السجلات من 1 كانون الثاني للسنة المختارة. ') + 'يُحسب التأخير بعد مهلة سماح 10 دقائق (بعد 8:40 لدوام يبدأ 8:30)، مع مراعاة تاريخ تعيين الموظف. ' + attendancePayrollNote);
+    signatures(sm, totalRow + 4, [1, 7, 13], ['إعداد: الموارد البشرية', 'تدقيق', 'اعتماد: المدير العام']);
 
-    const detailCols = ['التاريخ', 'اليوم', 'الموظف', 'الحالة', 'دخول', 'خروج', 'تأخير (دقيقة)', 'إضافي دوام (دقيقة)', 'إضافي عطلة (دقيقة)'];
-    const detail = reportSheet(wb, 'التفاصيل اليومية', [14, 14, 25, 18, 12, 12, 17, 19, 20], { title: 'تفاصيل التأخير والوقت الإضافي اليومية', period, scope }, true);
+    const detailCols = ['التاريخ', 'اليوم', 'الموظف', 'الحالة', 'دخول', 'خروج', 'تأخير (دقيقة)', 'إضافي دوام (دقيقة)', 'إضافي عطلة (دقيقة)', 'أجر الساعة', 'راتب اليوم', 'خصم التأخير/الخروج المبكر', 'خصم غياب/إجازة بلا راتب', 'قيمة الإضافي', 'اقتطاع الضمان اليومي', 'صافي اليوم'];
+    const detail = reportSheet(wb, 'التفاصيل اليومية', [14, 14, 25, 18, 12, 12, 17, 19, 20, 14, 14, 15, 21, 15, 19, 15], { title: 'تفاصيل الدوام والأجر اليومي · ' + year, period, scope }, true);
     tableHeader(detail, 8, detailCols);
+    const detailMoneyFmt = {}; [10, 11, 12, 13, 14, 15, 16].forEach((col) => (detailMoneyFmt[col] = MONEY));
     let row = 9;
     for (const { e, rows } of data) for (const x of rows) {
       if (x.status === 'na' || x.status === 'future') continue;
       const status = (ST[x.status] || ['—'])[0] + (x.status === 'leave' && x.leave ? ' ' + (LEAVE_T[x.leave.type] || '') : '');
       const fill = x.status === 'offwork' ? RP.GOLD : x.status === 'off' || x.status === 'holiday' ? RP.RED : row % 2 ? RP.ZEBRA : null;
-      bodyRow(detail, row++, [dmy(x.date), DAYNAME[dow(x.date)], e.name, status, x.in ? t12(x.in) : '', x.out ? t12(x.out) : '', x.late, x.ot, x.otOff], { fill, center: [1, 2, 4, 5, 6, 7, 8, 9] });
+      const monthlyPay = payrollByMonth.get(x.date.slice(0, 7)).get(e.id), comp = attendanceDayPay(e, x, monthlyPay);
+      bodyRow(detail, row++, [dmy(x.date), DAYNAME[dow(x.date)], e.name, status, x.in ? t12(x.in) : '', x.out ? t12(x.out) : '', x.late, x.ot, x.otOff, comp.hourly, comp.daily, comp.lateDed, r3(comp.absDed + comp.unpaidDed), comp.otPay, comp.ssc, comp.net], { fill, center: [1, 2, 4, 5, 6, 7, 8, 9], numFmt: detailMoneyFmt });
     }
-    noteRow(detail, row + 1, detailCols.length, 'التأخير يُحسب بعد سماح ' + int(st.grace) + ' دقيقة وفق إعدادات النظام. دقائق الإضافي مقسمة بين أيام الدوام والعطل الرسمية/الأسبوعية.');
-    await saveWorkbook(wb, 'كشف-التأخير-والإضافي-2026-حتى-28-12.xlsx');
+    noteRow(detail, row + 1, detailCols.length, 'التأخير يُحسب بعد مهلة سماح 10 دقائق (بعد 8:40 لدوام يبدأ 8:30). دقائق الإضافي مقسمة بين أيام الدوام والعطل الرسمية/الأسبوعية. ' + attendancePayNote);
+    await saveWorkbook(wb, 'كشف-الدوام-السنوي-' + year + '.xlsx');
   }
 
   /* Payroll statement for the selected month. */
@@ -2863,6 +3042,8 @@ function amountWordsJOD(v) {
     'att-tab': (el) => { UI.attTab = el.dataset.v; if (UI.route !== 'attendance') location.hash = 'attendance'; else render(); },
     'att-day': (el) => { const v = Number(el.dataset.v); UI.attDate = v ? addDays(UI.attDate, v) : todayStr(); render(); },
     'att-emp': (el) => { UI.attEmp = UI.attEmp === el.dataset.v ? '' : el.dataset.v; render(); },
+    'att-year-emp': (el) => { UI.attYearEmp = UI.attYearEmp === el.dataset.v ? '' : el.dataset.v; render(); },
+    'att-year-reload': (el) => { const year = el.dataset.v; delete annualErrors[year]; delete annualLoaded[year]; ensureAttendanceYear(year); render(); },
     'att-edit': (el) => attEditForm(el.dataset.emp, el.dataset.date),
     'att-clear': (el) => {
       const { emp, date } = el.dataset;
@@ -2920,6 +3101,7 @@ function amountWordsJOD(v) {
     },
     'xlsx-pay': () => payrollXlsx(),
     'xlsx-att': () => attendanceXlsx(),
+    'xlsx-att-day': () => attendanceDayXlsx(),
     'xlsx-att-year': () => annualAttendanceXlsx(),
     'xlsx-clients': () => clientsXlsx(),
     'imp-run': () => runImport(),
@@ -2957,6 +3139,7 @@ function amountWordsJOD(v) {
     'remind-hour': async (el) => { const s = clean(S.settings); s.remind_hour = Number(el.value) || 9; try { await put('hr/settings', s); toast('يصل التذكير كل يوم الساعة ' + t12(pad(s.remind_hour) + ':00')); } catch (e) { toast(dbMsg(e), true); } },
     'att-date': (el) => { if (el.value) { UI.attDate = el.value; render(); } },
     'att-month': (el) => { if (el.value) { UI.attMonth = el.value; UI.attEmp = ''; render(); } },
+    'att-year': (el) => { if (el.value) { UI.attYear = el.value; UI.attYearEmp = ''; render(); } },
     'pay-month': (el) => { if (el.value) { UI.payMonth = el.value; render(); } },
     'leave-year': (el) => { UI.leaveYear = el.value; render(); },
     'leave-emp': (el) => { UI.leaveEmp = el.value; render(); },
