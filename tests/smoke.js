@@ -32,6 +32,8 @@ const stub = `(() => {
     { fp_id: '3', punched_at: '2026-01-06 18:15:00', source: 'device' },
     { fp_id: '3', punched_at: '2026-10-28 08:46:00', source: 'device' },
     { fp_id: '3', punched_at: '2026-10-28 18:15:00', source: 'device' },
+    { fp_id: '5', punched_at: '2026-10-28 08:30:00', source: 'device' },
+    { fp_id: '5', punched_at: '2026-10-28 17:20:00', source: 'device' },
   );
   function Q(table) { this.t = table; this.f = []; this.r = null; this.single = false; this.op = 'select'; }
   Q.prototype.select = function () { return this; };
@@ -169,12 +171,16 @@ const stub = `(() => {
     await p.waitForFunction(() => window.__dl.includes('كشف-الحضور-اليومي-2026-10-28.xlsx'), null, { timeout: 5000 });
     const dailyPay = await p.evaluate(() => {
       const sheet = window.__xl.rows['كشف اليوم'], row = Object.values(sheet).find((r) => r[1] === 'موظف ثانٍ');
-      return row && { headers: [sheet[8][10], sheet[8][11], sheet[8][12], sheet[8][13], sheet[8][14], sheet[8][15], sheet[8][16]], values: [row[10], row[11], row[12], row[14], row[15], row[16]] };
+      const absent = Object.values(sheet).find((r) => r[1] === 'موظف ثالث');
+      const early = Object.values(sheet).find((r) => r[1] === 'موظفة رابعة');
+      return row && { headers: [sheet[8][10], sheet[8][11], sheet[8][12], sheet[8][13], sheet[8][14], sheet[8][15], sheet[8][16]], values: [row[10], row[11], row[12], row[13], row[14], row[15], row[16]], absent: absent && { status: absent[2], deduction: absent[13], net: absent[16] }, early: early && { lateMin: early[6], earlyMin: early[7], deduction: early[12] } };
     });
-    if (!dailyPay || dailyPay.headers[0] !== 'أجر الساعة' || dailyPay.headers[1] !== 'راتب اليوم' || dailyPay.headers[2] !== 'خصم التأخير/الخروج المبكر' ||
+    if (!dailyPay || dailyPay.headers[0] !== 'أجر الساعة' || dailyPay.headers[1] !== 'راتب اليوم' || dailyPay.headers[2] !== 'خصم التأخير ×2' || dailyPay.headers[3] !== 'خصم إجازة بلا راتب' ||
       dailyPay.headers[4] !== 'قيمة الإضافي' || dailyPay.headers[5] !== 'اقتطاع الضمان اليومي' || dailyPay.headers[6] !== 'صافي اليوم' ||
-      Math.abs(dailyPay.values[0] - 2.5) > 0.001 || Math.abs(dailyPay.values[1] - 21) > 0.001 || Math.abs(dailyPay.values[2] - 0.667) > 0.001 ||
-      Math.abs(dailyPay.values[3] - 2.344) > 0.001 || Math.abs(dailyPay.values[4] - 1.575) > 0.001 || Math.abs(dailyPay.values[5] - 21.102) > 0.001)
+      Math.abs(dailyPay.values[0] - 2.5) > 0.001 || Math.abs(dailyPay.values[1] - 21) > 0.001 || Math.abs(dailyPay.values[2] - 1.333) > 0.001 || Math.abs(dailyPay.values[3]) > 0.001 ||
+      Math.abs(dailyPay.values[4] - 2.344) > 0.001 || Math.abs(dailyPay.values[5] - 1.575) > 0.001 || Math.abs(dailyPay.values[6] - 20.436) > 0.001 ||
+      !dailyPay.absent || !dailyPay.absent.status.includes('غائب') || Math.abs(dailyPay.absent.deduction) > 0.001 || Math.abs(dailyPay.absent.net - 19.425) > 0.001 ||
+      !dailyPay.early || dailyPay.early.lateMin !== 0 || dailyPay.early.earlyMin !== 10 || Math.abs(dailyPay.early.deduction) > 0.001)
       errs.push(label + ': daily attendance payroll values ' + JSON.stringify(dailyPay));
     await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="month"]').click()); await p.waitForTimeout(150);
     await p.evaluate(() => { const m = document.getElementById('att-month'); m.value = '2026-10'; m.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -183,6 +189,12 @@ const stub = `(() => {
     const monthHeaders = await p.evaluate(() => Object.values(window.__xl.rows['الملخص'][8]));
     if (!['أجر الساعة', 'الراتب الكامل (أساسي + علاوات)', 'إجمالي المستحقات', 'قيمة الإضافي', 'مجموع الخصومات', 'اقتطاع الضمان', 'صافي الراتب'].every((x) => monthHeaders.includes(x)))
       errs.push(label + ': monthly attendance export is missing payroll columns ' + JSON.stringify(monthHeaders));
+    const monthSummary = await p.evaluate(() => {
+      const row = Object.values(window.__xl.rows['الملخص']).find((r) => r[1] === 'موظف ثانٍ');
+      return row && { gross: row[14], ded: row[16], net: row[18] };
+    });
+    if (!monthSummary || Math.abs(monthSummary.gross - monthSummary.ded - monthSummary.net) > 0.001)
+      errs.push(label + ': monthly attendance report totals do not reconcile ' + JSON.stringify(monthSummary));
     await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="year"]').click()); await p.waitForTimeout(150);
     await p.evaluate(() => { const y = document.getElementById('att-year'); y.value = '2027'; y.dispatchEvent(new Event('change', { bubbles: true })); });
     await p.waitForFunction(() => document.querySelector('[data-act="xlsx-att-year"]') && document.querySelector('[data-act="xlsx-att-year"]').disabled && document.querySelector('#view').textContent.includes('لا توجد سجلات بصمة أو تعديلات حضور محفوظة لهذه السنة'), null, { timeout: 5000 });
@@ -193,6 +205,12 @@ const stub = `(() => {
     const annualHeaders = await p.evaluate(() => Object.values(window.__xl.rows['الملخص السنوي'][8]));
     if (!['أجر الساعة', 'الراتب الكامل (أساسي + علاوات)', 'إجمالي المستحقات', 'قيمة الإضافي', 'مجموع الخصومات', 'اقتطاع الضمان', 'صافي الراتب'].every((x) => annualHeaders.includes(x)))
       errs.push(label + ': annual attendance export is missing payroll columns ' + JSON.stringify(annualHeaders));
+    const annualSummary = await p.evaluate(() => {
+      const row = Object.values(window.__xl.rows['الملخص السنوي']).find((r) => r[1] === 'موظف ثانٍ');
+      return row && { gross: row[15], ded: row[17], net: row[19] };
+    });
+    if (!annualSummary || Math.abs(annualSummary.gross - annualSummary.ded - annualSummary.net) > 0.001)
+      errs.push(label + ': annual attendance report totals do not reconcile ' + JSON.stringify(annualSummary));
     // voice task: speech → form fields → saved task → WhatsApp link to the employee in charge → one-press status
     await p.goto('http://app.local/#tasks'); await p.waitForTimeout(400);
     await p.evaluate(() => document.querySelector(matchMedia('(max-width: 860px)').matches ? '#tabbar [data-act="task-voice"]' : '#view [data-act="task-voice"]').click());
