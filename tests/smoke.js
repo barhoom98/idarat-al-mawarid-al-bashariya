@@ -6,7 +6,7 @@ const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..'), outDir = process.argv[2] || '';
 const stub = `(() => {
   const pad = (n) => String(n).padStart(2, '0');
-  const T = { app_admins: [{ email: 'alabed@users.millennium-hr.invalid' }], settings: [{ id: 'main', data: { start_date: '2026-10-01', holidays: [{ date: '2026-10-21', name: 'عطلة تجريبية' }] } }],
+  const T = { app_admins: [{ email: 'alabed@users.millennium-hr.invalid' }], settings: [{ id: 'main', data: { start_date: '2026-10-01', grace: 15, ded_late: true, holidays: [{ date: '2026-10-21', name: 'عطلة تجريبية' }] } }],
     employees: [], leaves: [{ id: 'l1', data: { employee_id: 'emp-05', type: 'annual', status: 'pending', start: '2026-11-08', end: '2026-11-10', days: 3, note: '' } }],
     clients: [{ id: 'c1', data: { name: 'مؤسسة تجريبية للتجارة', kind: 'est', tax_no: '12345678', employee_id: 'emp-02', sales_tax: true, fee: 150 } }],
     tasks: [{ id: 't1', data: { title: 'إقرار ضريبة المبيعات لشهري 9–10', client_id: 'c1', employee_id: 'emp-02', category: 'إقرار ضريبة المبيعات', due: '2026-10-25', priority: 'high', status: 'progress', recur: 'bimonthly' } }],
@@ -28,6 +28,10 @@ const stub = `(() => {
     { fp_id: '2', punched_at: '2026-01-05 17:30:00', source: 'device' },
     { fp_id: '3', punched_at: '2026-01-05 08:41:00', source: 'device' },
     { fp_id: '3', punched_at: '2026-01-05 18:15:00', source: 'device' },
+    { fp_id: '3', punched_at: '2026-01-06 08:46:00', source: 'device' },
+    { fp_id: '3', punched_at: '2026-01-06 18:15:00', source: 'device' },
+    { fp_id: '3', punched_at: '2026-10-28 08:46:00', source: 'device' },
+    { fp_id: '3', punched_at: '2026-10-28 18:15:00', source: 'device' },
   );
   function Q(table) { this.t = table; this.f = []; this.r = null; this.single = false; this.op = 'select'; }
   Q.prototype.select = function () { return this; };
@@ -137,12 +141,12 @@ const stub = `(() => {
       if (!(await p.textContent('#view')).includes('التفصيل الشهري') || !(await p.textContent('#view')).includes('دقائق التأخير'))
         errs.push('desktop: annual employee monthly breakdown is missing lateness details');
       const jan = await p.evaluate(() => { const r = document.querySelector('tr[data-month="2026-01"]'); return r && [...r.cells].map((c) => c.textContent.trim()); });
-      if (!jan || jan[1] !== '23' || jan[5] !== '1' || jan[6] !== '0:11' || jan[7] !== '0:45')
+      if (!jan || jan[1] !== '23' || jan[5] !== '2' || jan[6] !== '0:07' || jan[7] !== '1:30')
         errs.push('desktop: January 2026 fingerprint lateness / overtime totals ' + JSON.stringify(jan));
       await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="month"]').click());
       await p.evaluate(() => { const m = document.getElementById('att-month'); m.value = '2026-10'; m.dispatchEvent(new Event('change', { bubbles: true })); }); await p.waitForTimeout(300);
       const monthLate = await p.$eval('tr[data-act="att-emp"][data-v="emp-03"]', (row) => row.cells[5].textContent.trim());
-      if (monthLate !== '0') errs.push('desktop: annual grace change altered existing monthly lateness (' + monthLate + ')');
+      if (monthLate !== '1') errs.push('desktop: monthly attendance no longer uses its existing 15-minute grace (' + monthLate + ')');
     } else {
       const annual = await p.evaluate(() => {
         const card = (id) => document.querySelector('details[data-k="ay:' + id + '"]');
@@ -154,9 +158,31 @@ const stub = `(() => {
       if (!(await p.textContent('#view')).includes('التفصيل الشهري') || !(await p.textContent('#view')).includes('إضافي عادي'))
         errs.push('phone: annual employee monthly breakdown is missing overtime details');
       const jan = await p.evaluate(() => { const r = document.querySelector('details[data-k="aym:2026-01"]'); return r && r.querySelector('summary').textContent; });
-      if (!jan || !jan.includes('حضور 1 من 23 يوم') || !jan.includes('تأخير 1 مرة') || !jan.includes('إضافي 0:45'))
+      if (!jan || !jan.includes('حضور 2 من 23 يوم') || !jan.includes('تأخير 2 مرة') || !jan.includes('إضافي 1:30'))
         errs.push('phone: January 2026 fingerprint lateness / overtime totals ' + JSON.stringify(jan));
     }
+    // daily, monthly and yearly attendance exports include payroll formulas and the daily report is selectable by date
+    await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="day"]').click()); await p.waitForTimeout(150);
+    await p.evaluate(() => { const d = document.getElementById('att-date'); d.value = '2026-10-28'; d.dispatchEvent(new Event('change', { bubbles: true })); });
+    await p.waitForSelector('[data-act="xlsx-att-day"]');
+    await p.evaluate(() => document.querySelector('[data-act="xlsx-att-day"]').click());
+    await p.waitForFunction(() => window.__dl.includes('كشف-الحضور-اليومي-2026-10-28.xlsx'), null, { timeout: 5000 });
+    const dailyPay = await p.evaluate(() => {
+      const sheet = window.__xl.rows['كشف اليوم'], row = Object.values(sheet).find((r) => r[1] === 'موظف ثانٍ');
+      return row && { headers: [sheet[8][10], sheet[8][11], sheet[8][12], sheet[8][13], sheet[8][14], sheet[8][15], sheet[8][16]], values: [row[10], row[11], row[12], row[14], row[15], row[16]] };
+    });
+    if (!dailyPay || dailyPay.headers[0] !== 'أجر الساعة' || dailyPay.headers[1] !== 'راتب اليوم' || dailyPay.headers[2] !== 'خصم التأخير/الخروج المبكر' ||
+      dailyPay.headers[4] !== 'قيمة الإضافي' || dailyPay.headers[5] !== 'اقتطاع الضمان اليومي' || dailyPay.headers[6] !== 'صافي اليوم' ||
+      Math.abs(dailyPay.values[0] - 2.5) > 0.001 || Math.abs(dailyPay.values[1] - 21) > 0.001 || Math.abs(dailyPay.values[2] - 0.667) > 0.001 ||
+      Math.abs(dailyPay.values[3] - 2.344) > 0.001 || Math.abs(dailyPay.values[4] - 1.575) > 0.001 || Math.abs(dailyPay.values[5] - 21.102) > 0.001)
+      errs.push(label + ': daily attendance payroll values ' + JSON.stringify(dailyPay));
+    await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="month"]').click()); await p.waitForTimeout(150);
+    await p.evaluate(() => { const m = document.getElementById('att-month'); m.value = '2026-10'; m.dispatchEvent(new Event('change', { bubbles: true })); });
+    await p.waitForTimeout(200); await p.evaluate(() => document.querySelector('[data-act="xlsx-att"]').click());
+    await p.waitForFunction(() => window.__dl.some((x) => x.startsWith('تقرير-الحضور-2026-10')), null, { timeout: 5000 });
+    const monthHeaders = await p.evaluate(() => Object.values(window.__xl.rows['الملخص'][8]));
+    if (!['أجر الساعة', 'الراتب الكامل (أساسي + علاوات)', 'إجمالي المستحقات', 'قيمة الإضافي', 'مجموع الخصومات', 'اقتطاع الضمان', 'صافي الراتب'].every((x) => monthHeaders.includes(x)))
+      errs.push(label + ': monthly attendance export is missing payroll columns ' + JSON.stringify(monthHeaders));
     await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="year"]').click()); await p.waitForTimeout(150);
     await p.evaluate(() => { const y = document.getElementById('att-year'); y.value = '2027'; y.dispatchEvent(new Event('change', { bubbles: true })); });
     await p.waitForFunction(() => document.querySelector('[data-act="xlsx-att-year"]') && document.querySelector('[data-act="xlsx-att-year"]').disabled && document.querySelector('#view').textContent.includes('لا توجد سجلات بصمة أو تعديلات حضور محفوظة لهذه السنة'), null, { timeout: 5000 });
@@ -164,6 +190,9 @@ const stub = `(() => {
     await p.waitForFunction(() => document.querySelector('[data-act="xlsx-att-year"]') && !document.querySelector('[data-act="xlsx-att-year"]').disabled, null, { timeout: 5000 });
     await p.evaluate(() => document.querySelector('[data-act="xlsx-att-year"]').click());
     await p.waitForFunction(() => window.__dl.includes('كشف-الدوام-السنوي-2026.xlsx'), null, { timeout: 5000 });
+    const annualHeaders = await p.evaluate(() => Object.values(window.__xl.rows['الملخص السنوي'][8]));
+    if (!['أجر الساعة', 'الراتب الكامل (أساسي + علاوات)', 'إجمالي المستحقات', 'قيمة الإضافي', 'مجموع الخصومات', 'اقتطاع الضمان', 'صافي الراتب'].every((x) => annualHeaders.includes(x)))
+      errs.push(label + ': annual attendance export is missing payroll columns ' + JSON.stringify(annualHeaders));
     // voice task: speech → form fields → saved task → WhatsApp link to the employee in charge → one-press status
     await p.goto('http://app.local/#tasks'); await p.waitForTimeout(400);
     await p.evaluate(() => document.querySelector(matchMedia('(max-width: 860px)').matches ? '#tabbar [data-act="task-voice"]' : '#view [data-act="task-voice"]').click());
