@@ -1077,6 +1077,18 @@ function amountWordsJOD(v) {
   const int = (v) => (Number(v) || 0).toLocaleString('en-US');
   const hm = (m) => (m ? Math.floor(m / 60) + ':' + pad(Math.round(m % 60)) : '—');
   const t12 = (t) => { if (!t) return '—'; const m = toMin(t); const h = Math.floor(m / 60), mi = m % 60; return (h % 12 || 12) + ':' + pad(mi) + (h < 12 ? ' ص' : ' م'); };
+  const durationMinutes = (from, to) => { const a = toMin(from), b = toMin(to); return a == null || b == null || b <= a ? null : b - a; };
+  const durationLabel = (minutes) => {
+    if (minutes == null) return '—';
+    const hours = Math.floor(minutes / 60), mins = minutes % 60, parts = [];
+    if (hours === 1) parts.push('ساعة واحدة');
+    else if (hours === 2) parts.push('ساعتان');
+    else if (hours) parts.push(int(hours) + (hours <= 10 ? ' ساعات' : ' ساعة'));
+    if (mins === 1) parts.push('دقيقة واحدة');
+    else if (mins === 2) parts.push('دقيقتان');
+    else if (mins) parts.push(int(mins) + (mins <= 10 ? ' دقائق' : ' دقيقة'));
+    return parts.length ? parts.join(' و') : '0 دقيقة';
+  };
   const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
   const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join(' ');
@@ -1480,15 +1492,16 @@ function amountWordsJOD(v) {
     if (UI.departurePermissionsError) return card('', empty('تعذّر تحميل أذونات المغادرة', esc(UI.departurePermissionsError), '<button class="btn btn-primary" data-act="departure-permission-reload">إعادة المحاولة</button>'));
     const rows = S.departurePermissions.filter((p) => p.permission_date === todayStr()).map((p) => ({
       p, name: p.employee_name || empName(p.employee_id), range: t12(p.time_from) + ' – ' + t12(p.time_to),
+      duration: durationLabel(durationMinutes(p.time_from, p.time_to)),
     }));
     const history = rows.length
       ? isPhone()
         ? recs(rows.map(({ p, name, range }) => rec({
-          av: name, title: esc(shortName(name)), sub: 'من ' + esc(range),
+          av: name, title: esc(shortName(name)), sub: 'من ' + esc(range) + ' · المدة ' + esc(durationLabel(durationMinutes(p.time_from, p.time_to))),
           end: '<button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button>',
         })))
-        : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>من الساعة</th><th>إلى الساعة</th><th></th></tr></thead><tbody>' +
-          rows.map(({ p, name }) => '<tr><td>' + esc(name) + '</td><td class="num">' + esc(t12(p.time_from)) + '</td><td class="num">' + esc(t12(p.time_to)) + '</td><td><button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button></td></tr>').join('') +
+        : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>من الساعة</th><th>إلى الساعة</th><th>المدة</th><th></th></tr></thead><tbody>' +
+          rows.map(({ p, name, duration }) => '<tr><td>' + esc(name) + '</td><td class="num">' + esc(t12(p.time_from)) + '</td><td class="num">' + esc(t12(p.time_to)) + '</td><td>' + esc(duration) + '</td><td><button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button></td></tr>').join('') +
           '</tbody></table></div>'
       : empty('لا توجد أذونات مسجلة اليوم', 'ستظهر هنا فترات المغادرة التي سُجلت لهذا اليوم.');
     return card('إذن مغادرة', '<p class="note" style="margin:0 0 .7rem">سجّل الفترة المأذونة يدوياً. الإذن مباشر للمعلومية فقط، ولا يتطلب موافقة ولا يغيّر البصمات أو حسابات الحضور والرواتب.</p>' +
@@ -1503,6 +1516,7 @@ function amountWordsJOD(v) {
         '<p class="note">تاريخ الإذن: ' + esc(F.full.format(dateObj(date))) + '</p>' +
         '<div class="grid"><label class="field"><span>من الساعة</span><input type="time" name="time_from" required></label>' +
         '<label class="field"><span>إلى الساعة</span><input type="time" name="time_to" required></label></div>' +
+        '<p class="note">مدة المغادرة: <strong id="departure-permission-duration">—</strong></p>' +
         '<input type="hidden" name="permission_date" value="' + esc(date) + '">' +
         '<p class="note">يمكن تسجيل أكثر من إذن في اليوم نفسه ما دامت الفترات لا تتداخل.</p>',
       submit: 'حفظ الإذن',
@@ -1527,18 +1541,25 @@ function amountWordsJOD(v) {
         setTimeout(() => printDeparturePermission(id), 180);
       },
     });
+    const form = document.getElementById('mform'), duration = () => {
+      const minutes = durationMinutes(form.elements.time_from.value, form.elements.time_to.value);
+      form.querySelector('#departure-permission-duration').textContent = durationLabel(minutes);
+    };
+    form.addEventListener('input', duration);
+    form.addEventListener('change', duration);
   }
   function departurePermissionDocHtml(p) {
     const e = empById(p.employee_id) || { name: p.employee_name || '—' };
     const ref = 'DP-' + p.permission_date.slice(0, 4) + '-' + String(p.id || '').slice(-5).toUpperCase();
     const range = 'من الساعة ' + t12(p.time_from) + ' إلى الساعة ' + t12(p.time_to);
+    const duration = durationLabel(durationMinutes(p.time_from, p.time_to));
     const row = (k, v) => '<tr><th>' + k + '</th><td>' + esc(v) + '</td></tr>';
     const css = '.lvdoc .req{margin:22px 0;text-align:justify}.lvdoc .sign{margin-top:54px}';
     return letterDoc(['<h2>إذن مغادرة</h2><p class="sub">إذن مباشر — للمعلومية</p>' +
       '<div class="ref"><span>الرقم المرجعي: ' + esc(ref) + '</span><span>تاريخ الإصدار: ' + esc(issuedAt()) + '</span></div>' +
       '<table class="info">' + row('اسم الموظف', e.name) + row('المسمى الوظيفي', e.title || '—') +
-      row('تاريخ الإذن', fullDay(p.permission_date)) + row('الفترة المأذونة', range) + '</table>' +
-      '<p class="req">يُسجل للموظف ' + esc(e.name) + ' إذن مغادرة مباشر دون حاجة إلى موافقة، يوم ' + esc(fullDay(p.permission_date)) + '، ' + esc(range) +
+      row('تاريخ الإذن', fullDay(p.permission_date)) + row('الفترة المأذونة', range) + row('مدة الإذن', duration) + '</table>' +
+      '<p class="req">يُسجل للموظف ' + esc(e.name) + ' إذن مغادرة مباشر دون حاجة إلى موافقة، يوم ' + esc(fullDay(p.permission_date)) + '، ' + esc(range) + '، لمدة ' + esc(duration) +
       '. هذا الإذن للمعلومية ولا يؤثر في تسجيل البصمات أو حساب الحضور والراتب.</p>' +
       '<div class="sign"><div>توقيع الموظف</div><div>إشعار الإدارة</div><div>ختم الشركة</div></div>'],
     css, 'صادر من نظام الموارد البشرية');

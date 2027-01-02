@@ -155,13 +155,17 @@ const stub = `(() => {
       await p.click('[data-act="departure-permission-new"]');
       await p.waitForSelector('#mform select[name="employee_id"]');
       await p.selectOption('#mform select[name="employee_id"]', 'emp-02');
-      await p.$eval('#mform input[name="time_from"]', (el, v) => { el.value = v; }, from);
-      await p.$eval('#mform input[name="time_to"]', (el, v) => { el.value = v; }, to);
+      await p.$eval('#mform input[name="time_from"]', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, from);
+      await p.$eval('#mform input[name="time_to"]', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, to);
       const date = await p.$eval('#mform input[name="permission_date"]', (el) => el.value);
+      const duration = await p.$eval('#departure-permission-duration', (el) => el.textContent);
       await p.click('#msubmit');
-      return date;
+      return { date, duration };
     };
-    const permissionDate = await createPermission('09:15', '11:20');
+    const firstPermissionForm = await createPermission('09:15', '11:20');
+    const permissionDate = firstPermissionForm.date;
+    if (firstPermissionForm.duration !== 'ساعتان و5 دقائق')
+      errs.push(label + ': form duration calculation ' + JSON.stringify(firstPermissionForm));
     await p.waitForSelector('.doc-wrap .lvdoc');
     const firstPermissionDoc = await p.evaluate(() => {
       const doc = document.querySelector('.doc-wrap .lvdoc'), sheet = doc && doc.querySelector('.sheet');
@@ -181,7 +185,8 @@ const stub = `(() => {
     }));
     if (firstPermission.rows !== 1 || firstPermission.row.employee_id !== 'emp-02' || firstPermission.row.time_from !== '09:15' || firstPermission.row.time_to !== '11:20' ||
       !firstPermissionDoc.text.includes('9:15 ص') || !firstPermissionDoc.text.includes('11:20 ص') || !firstPermissionDoc.text.includes(permissionDate.split('-').reverse().join('/')) ||
-      firstPermissionDoc.sheets !== 1 || !firstPermissionDoc.pdf || !firstPermissionDoc.print || !firstPermission.pdfSource.includes('11:20 ص') ||
+      !firstPermissionDoc.text.includes('ساعتان و5 دقائق') || firstPermissionDoc.sheets !== 1 || !firstPermissionDoc.pdf || !firstPermissionDoc.print ||
+      !firstPermission.pdfSource.includes('11:20 ص') || !firstPermission.pdfSource.includes('ساعتان و5 دقائق') ||
       firstPermission.pdfBlob !== 'application/pdf' || !firstPermission.downloads.includes(expectedPdf) || firstPermission.snapshot !== beforeDepartures)
       errs.push(label + ': permission form/document/PDF/isolation ' + JSON.stringify({ firstPermission, firstPermissionDoc, expectedPdf }));
     await p.click('[data-act="modal-close"]');
@@ -209,10 +214,11 @@ const stub = `(() => {
       count: window.__T.departure_permissions.length,
       history: document.querySelector('#view').textContent.includes('أذونات اليوم'),
       ranges: document.querySelector('#view').textContent.includes('9:15 ص') && document.querySelector('#view').textContent.includes('12:00 م'),
+      duration: document.querySelector('#view').textContent.includes('ساعتان و5 دقائق'),
       snapshot: JSON.stringify({ days: window.__T.attendance_days, punches: window.__T.punches, payroll: window.__T.payroll, legacy: window.__T.employee_departures }),
       before,
     }), beforeDepartures);
-    if (permissionResult.count !== 2 || !permissionResult.history || !permissionResult.ranges || permissionResult.snapshot !== permissionResult.before)
+    if (permissionResult.count !== 2 || !permissionResult.history || !permissionResult.ranges || !permissionResult.duration || permissionResult.snapshot !== permissionResult.before)
       errs.push(label + ': permission history/isolation ' + JSON.stringify(permissionResult));
     // emergency leave uses the existing leave record, opens its print/PDF preview, and cannot be duplicated or recorded on a day off
     const openAttendanceDay = async (date) => {
