@@ -1055,7 +1055,7 @@ function amountWordsJOD(v) {
 (() => {
   'use strict';
   const MARK = document.querySelector('.brand img').getAttribute('src');
-  const APP_VERSION = '2027.01.02-2';
+  const APP_VERSION = '2027.01.02-3';
   /* Usernames sign in through Supabase Auth as <name>@USER_DOMAIN (a reserved, never-mailed domain); an address with @ is used as is. */
   const USER_DOMAIN = 'users.millennium-hr.invalid';
   const loginEmail = (u) => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u.replace(/\s+/g, '') + '@' + USER_DOMAIN; };
@@ -1101,14 +1101,14 @@ function amountWordsJOD(v) {
   const opts = (map, sel, first) => (first ? '<option value="">' + esc(first) + '</option>' : '') + Object.entries(map).map(([k, v]) => '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(Array.isArray(v) ? v[0] : v) + '</option>').join('');
 
   /* ---------- state ---------- */
-  const S = { status: 'loading', settings: mergeSettings(null), employees: [], days: {}, manual: {}, punches: [], departures: [], leaves: [], payroll: {}, clients: [], tasks: [], got: {}, olderMonths: {}, bridge: null, user: null, admins: [], loadedFrom: '' };
+  const S = { status: 'loading', settings: mergeSettings(null), employees: [], days: {}, manual: {}, punches: [], departurePermissions: [], leaves: [], payroll: {}, clients: [], tasks: [], got: {}, olderMonths: {}, bridge: null, user: null, admins: [], loadedFrom: '' };
   const today0 = todayStr();
   const UI = {
     route: 'home', attTab: 'day', attDate: today0, attMonth: today0.slice(0, 7), attEmp: '', attYear: today0.slice(0, 4), attYearEmp: '', leaveStatus: '', leaveEmp: '', leaveYear: today0.slice(0, 4),
     payMonth: today0.slice(0, 7), taskStatus: 'open', taskEmp: '', taskClient: '', taskQ: '', clientQ: '', clientEmp: '', clientCycle: '', clientKind: '', empShowInactive: false,
     imp: null, impOrder: 'dmy', impMap: {}, impBusy: false, impProgress: '',
     openK: {}, // folded cards the person opened or closed, by key
-    departuresLoaded: false, departuresLoading: false, departuresError: '', departureBusy: {},
+    departurePermissionsLoaded: false, departurePermissionsLoading: false, departurePermissionsError: '',
     clientShow: {}, // how many cards an opened client group shows (phone)
   };
   const ctx = () => ({ settings: S.settings, days: S.days, leaves: S.leaves });
@@ -1165,10 +1165,10 @@ function amountWordsJOD(v) {
     if (table === 'settings') { if (row.id === 'main' && !deleted && row.data) S.settings = mergeSettings(row.data); }
     else if (table === 'attendance_days') { if (deleted) delete S.manual[row.date]; else S.manual[row.date] = row.data || {}; }
     else if (table === 'punches') { if (!deleted && row.punched_at) addPunch(row); }
-    else if (table === 'employee_departures') {
-      S.departures = S.departures.filter((x) => x.id !== row.id);
-      if (!deleted) S.departures.push(row);
-      S.departures.sort((a, b) => String(a.departed_at).localeCompare(String(b.departed_at)));
+    else if (table === 'departure_permissions') {
+      S.departurePermissions = S.departurePermissions.filter((x) => x.id !== row.id);
+      if (!deleted && row.permission_date === todayStr()) S.departurePermissions.push(row);
+      S.departurePermissions.sort((a, b) => String(a.time_from).localeCompare(String(b.time_from)));
     }
     else if (table === 'bridge') { if (!deleted) S.bridge = { ...(S.bridge || {}), ...row }; }
     else if (table === 'payroll') { if (deleted) delete S.payroll[row.id]; else S.payroll[row.id] = row.data || {}; }
@@ -1219,25 +1219,17 @@ function amountWordsJOD(v) {
     if (error) throw error;
     data.forEach((r) => (S.manual[r.date] = r.data || {}));
   }
-  const localMidnightIso = (date) => { const [y, m, d] = date.split('-').map(Number); return new Date(y, m - 1, d).toISOString(); };
-  async function loadDepartures() {
-    const today = todayStr();
-    const [day, open] = await Promise.all([
-      sb.from('employee_departures').select('*').gte('departed_at', localMidnightIso(today)).lt('departed_at', localMidnightIso(addDays(today, 1))),
-      sb.from('employee_departures').select('*').is('returned_at', null),
-    ]);
-    if (day.error) throw day.error;
-    if (open.error) throw open.error;
-    const byId = new Map();
-    [...day.data, ...open.data].forEach((row) => byId.set(row.id, row));
-    S.departures = [...byId.values()].sort((a, b) => String(a.departed_at).localeCompare(String(b.departed_at)));
+  async function loadDeparturePermissions() {
+    const { data, error } = await sb.from('departure_permissions').select('*').eq('permission_date', todayStr()).order('time_from');
+    if (error) throw error;
+    S.departurePermissions = data || [];
   }
-  async function refreshDepartures() {
-    if (UI.departuresLoading) return;
-    UI.departuresLoading = true; UI.departuresError = ''; schedule();
-    try { await loadDepartures(); UI.departuresLoaded = true; }
-    catch (e) { UI.departuresError = dbMsg(e); }
-    finally { UI.departuresLoading = false; schedule(); }
+  async function refreshDeparturePermissions() {
+    if (UI.departurePermissionsLoading) return;
+    UI.departurePermissionsLoading = true; UI.departurePermissionsError = ''; schedule();
+    try { await loadDeparturePermissions(); UI.departurePermissionsLoaded = true; }
+    catch (e) { UI.departurePermissionsError = dbMsg(e); }
+    finally { UI.departurePermissionsLoading = false; schedule(); }
   }
   /* merge device punches + manual corrections into the per-day view evalDay() reads */
   function rebuildDays() {
@@ -1474,107 +1466,88 @@ function amountWordsJOD(v) {
 
   /* ---------- ATTENDANCE ---------- */
   function renderAttendance() {
-    let out = head('الحضور والانصراف', isPhone() ? '' : 'الدوام يُحسب من أول بصمة وآخر بصمة في اليوم. الإضافي يبدأ بعد نهاية الدوام الرسمي.' + (S.settings.fill_missing ? ' البصمة الناقصة تُكمَّل ببداية الدوام أو نهايته.' : ''), seg('att-tab', UI.attTab, [['day', 'يومي'], ['month', 'شهري'], ['year', 'سنوي'], ['import', isPhone() ? 'استيراد' : 'استيراد البصمة'], ['departures', 'المغادرات']]));
+    let out = head('الحضور والانصراف', isPhone() ? '' : 'الدوام يُحسب من أول بصمة وآخر بصمة في اليوم. الإضافي يبدأ بعد نهاية الدوام الرسمي.' + (S.settings.fill_missing ? ' البصمة الناقصة تُكمَّل ببداية الدوام أو نهايته.' : ''), seg('att-tab', UI.attTab, [['day', 'يومي'], ['month', 'شهري'], ['year', 'سنوي'], ['import', isPhone() ? 'استيراد' : 'استيراد البصمة'], ['departures', 'أذونات المغادرة']]));
     if (!S.employees.length) return out + card('', noEmps());
     if (UI.attTab === 'month') return out + attMonth();
     if (UI.attTab === 'year') return out + attYear();
     if (UI.attTab === 'import') return out + attImport();
-    if (UI.attTab === 'departures') return out + renderDepartures();
+    if (UI.attTab === 'departures') return out + renderDeparturePermissions();
     return out + attDay();
   }
-  const departureTime = (value) => value ? new Date(value).toLocaleTimeString(LOC, { hour: 'numeric', minute: '2-digit' }) : '—';
-  function renderDepartures() {
-    if (!UI.departuresLoaded && !UI.departuresLoading && !UI.departuresError) refreshDepartures();
-    if (UI.departuresLoading) return card('', '<div class="loading">جارٍ تحميل سجل المغادرات…</div>');
-    if (UI.departuresError) return card('', empty('تعذّر تحميل سجل المغادرات', esc(UI.departuresError), '<button class="btn btn-primary" data-act="departure-reload">إعادة المحاولة</button>'));
-    const open = S.departures.filter((d) => !d.returned_at);
-    const today = todayStr();
-    const history = S.departures.filter((d) => {
-      const date = new Date(d.departed_at);
-      return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) === today;
-    });
-    const employees = activeEmps();
-    const action = (e, departure) => {
-      const busy = !!UI.departureBusy[e.id];
-      return '<button class="btn btn-primary" data-act="' + (departure ? 'departure-return' : 'departure-start') + '" data-emp="' + esc(e.id) + '"' +
-        (departure ? ' data-id="' + esc(departure.id) + '"' : '') + (busy ? ' disabled' : '') + '>' +
-        (busy ? 'جارٍ الحفظ…' : departure ? 'تسجيل العودة' : 'تسجيل المغادرة') + '</button>';
-    };
-    const rows = employees.map((e) => {
-      const departure = open.find((d) => d.employee_id === e.id);
-      const status = departure ? 'مغادر منذ ' + departureTime(departure.departed_at) : 'داخل الشركة';
-      return { e, departure, status };
-    });
-    const controls = isPhone()
-      ? recs(rows.map(({ e, departure, status }) => rec({
-        av: e.name, title: esc(shortName(e.name)), sub: status,
-        end: departure ? chip(['مغادر', 'warn']) : chip(['موجود', 'ok']),
-        body: '<div class="rec-a">' + action(e, departure) + '</div>',
-      })))
-      : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>الحالة</th><th></th></tr></thead><tbody>' +
-        rows.map(({ e, departure, status }) => '<tr><td>' + who(e, esc(e.title || '')) + '</td><td>' + (departure ? chip(['مغادر', 'warn']) : chip(['موجود', 'ok'])) + ' <span class="muted">' + esc(status) + '</span></td><td>' + action(e, departure) + '</td></tr>').join('') +
-        '</tbody></table></div>';
-    const historyRows = history.map((d) => ({
-      name: d.employee_name || empName(d.employee_id),
-      departed: departureTime(d.departed_at),
-      returned: departureTime(d.returned_at),
-      open: !d.returned_at,
+  function renderDeparturePermissions() {
+    if (!UI.departurePermissionsLoaded && !UI.departurePermissionsLoading && !UI.departurePermissionsError) refreshDeparturePermissions();
+    if (UI.departurePermissionsLoading) return card('', '<div class="loading">جارٍ تحميل أذونات المغادرة…</div>');
+    if (UI.departurePermissionsError) return card('', empty('تعذّر تحميل أذونات المغادرة', esc(UI.departurePermissionsError), '<button class="btn btn-primary" data-act="departure-permission-reload">إعادة المحاولة</button>'));
+    const rows = S.departurePermissions.filter((p) => p.permission_date === todayStr()).map((p) => ({
+      p, name: p.employee_name || empName(p.employee_id), range: t12(p.time_from) + ' – ' + t12(p.time_to),
     }));
-    const historyView = historyRows.length
+    const history = rows.length
       ? isPhone()
-        ? recs(historyRows.map((d) => rec({
-          av: d.name, title: esc(shortName(d.name)),
-          sub: 'غادر ' + esc(d.departed) + (d.open ? '' : ' · عاد ' + esc(d.returned)),
-          end: d.open ? chip(['لم يُسجّل الرجوع', 'warn']) : chip(['عائد', 'ok']),
+        ? recs(rows.map(({ p, name, range }) => rec({
+          av: name, title: esc(shortName(name)), sub: 'من ' + esc(range),
+          end: '<button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button>',
         })))
-        : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>وقت المغادرة</th><th>وقت العودة</th><th>الحالة</th></tr></thead><tbody>' +
-          historyRows.map((d) => '<tr><td>' + esc(d.name) + '</td><td class="num">' + esc(d.departed) + '</td><td class="num">' + (d.open ? '—' : esc(d.returned)) + '</td><td>' + chip(d.open ? ['لم يُسجّل الرجوع', 'warn'] : ['عائد', 'ok']) + '</td></tr>').join('') +
+        : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>من الساعة</th><th>إلى الساعة</th><th></th></tr></thead><tbody>' +
+          rows.map(({ p, name }) => '<tr><td>' + esc(name) + '</td><td class="num">' + esc(t12(p.time_from)) + '</td><td class="num">' + esc(t12(p.time_to)) + '</td><td><button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button></td></tr>').join('') +
           '</tbody></table></div>'
-      : empty('لا توجد مغادرات مسجلة اليوم', 'ستظهر هنا أوقات المغادرة والعودة بعد تسجيلها.');
-    return card('تسجيل حركة الموظفين', '<p class="note" style="margin:0 0 .7rem">سجّل المغادرة عند الخروج والعودة عند الرجوع. هذا السجل للمعلومة فقط ولا يغيّر البصمات أو حسابات الرواتب.</p>' + (rows.length ? controls : noEmps())) +
-      card('سجل مغادرات اليوم', historyView);
+      : empty('لا توجد أذونات مسجلة اليوم', 'ستظهر هنا فترات المغادرة التي سُجلت لهذا اليوم.');
+    return card('إذن مغادرة', '<p class="note" style="margin:0 0 .7rem">سجّل الفترة المأذونة يدوياً. الإذن مباشر للمعلومية فقط، ولا يتطلب موافقة ولا يغيّر البصمات أو حسابات الحضور والرواتب.</p>' +
+      '<button class="btn btn-primary" data-act="departure-permission-new"' + (activeEmps().length ? '' : ' disabled') + '>تسجيل إذن مغادرة</button>') +
+      card('أذونات اليوم — ' + esc(F.full.format(dateObj(todayStr()))), history);
   }
-  async function startDeparture(empId) {
-    const e = empById(empId);
-    if (!e || UI.departureBusy[empId]) return;
-    if (S.departures.some((d) => d.employee_id === empId && !d.returned_at)) return toast('لدى الموظف مغادرة مفتوحة. سجّل عودته أولاً.', true);
-    UI.departureBusy[empId] = true; schedule();
-    try {
-      const { data, error } = await sb.from('employee_departures').insert({ id: newId('dep-'), employee_id: e.id, employee_name: e.name }).select('*');
-      if (error) {
-        if (error.code === '23505') {
-          await refreshDepartures();
-          toast('لدى الموظف مغادرة مفتوحة. سجّل عودته أولاً.', true);
-          return;
+  function departurePermissionForm() {
+    const date = todayStr();
+    openModal({
+      title: 'تسجيل إذن مغادرة',
+      body: '<label class="field"><span>الموظف</span><select name="employee_id" required>' + empOpts('', '— اختر الموظف —') + '</select></label>' +
+        '<p class="note">تاريخ الإذن: ' + esc(F.full.format(dateObj(date))) + '</p>' +
+        '<div class="grid"><label class="field"><span>من الساعة</span><input type="time" name="time_from" required></label>' +
+        '<label class="field"><span>إلى الساعة</span><input type="time" name="time_to" required></label></div>' +
+        '<input type="hidden" name="permission_date" value="' + esc(date) + '">' +
+        '<p class="note">يمكن تسجيل أكثر من إذن في اليوم نفسه ما دامت الفترات لا تتداخل.</p>',
+      submit: 'حفظ الإذن',
+      onSubmit: async (v) => {
+        const employee = empById(v.employee_id);
+        if (!employee || employee.active === false) throw 'اختر موظفاً فعّالاً.';
+        if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.time_from) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v.time_to)) throw 'أدخل وقت البداية والنهاية.';
+        if (v.time_to <= v.time_from) throw 'وقت النهاية يجب أن يكون بعد وقت البداية.';
+        const id = newId('dperm-');
+        const { data, error } = await sb.rpc('create_departure_permission', {
+          p_id: id, p_employee_id: employee.id, p_employee_name: employee.name,
+          p_permission_date: v.permission_date, p_time_from: v.time_from, p_time_to: v.time_to,
+        });
+        if (error) {
+          if (error.code === 'P0001' && /departure_permission_overlap/.test(error.message || '')) throw 'تتداخل هذه الفترة مع إذن آخر للموظف. اختر وقتاً آخر.';
+          if (error.code === '23514') throw 'وقت النهاية يجب أن يكون بعد وقت البداية.';
+          throw error;
         }
-        throw error;
-      }
-      if (!data || !data.length) throw new Error('Departure insert returned no row');
-      applyRow('employee_departures', data[0], false);
-      toast('سُجلت مغادرة ' + e.name);
-    } catch (e2) { toast(dbMsg(e2), true); }
-    finally { delete UI.departureBusy[empId]; schedule(); }
+        if (!data || !data.length) throw new Error('Departure permission RPC returned no row');
+        applyRow('departure_permissions', data[0], false);
+        schedule(); toast('تم حفظ إذن المغادرة');
+        setTimeout(() => printDeparturePermission(id), 180);
+      },
+    });
   }
-  async function returnDeparture(empId, departureId) {
-    if (UI.departureBusy[empId]) return;
-    const departure = S.departures.find((d) => d.id === departureId && d.employee_id === empId && !d.returned_at);
-    if (!departure) {
-      await refreshDepartures();
-      return toast('سُجلت عودة الموظف بالفعل أو من جهاز آخر.');
-    }
-    UI.departureBusy[empId] = true; schedule();
-    try {
-      const { data, error } = await sb.rpc('close_employee_departure', { p_departure_id: departureId });
-      if (error) throw error;
-      if (!data || !data.length) {
-        await refreshDepartures();
-        toast('سُجلت عودة الموظف بالفعل أو من جهاز آخر.');
-        return;
-      }
-      applyRow('employee_departures', data[0], false);
-      toast('سُجلت عودة ' + (departure.employee_name || empName(empId)));
-    } catch (e) { toast(dbMsg(e), true); }
-    finally { delete UI.departureBusy[empId]; schedule(); }
+  function departurePermissionDocHtml(p) {
+    const e = empById(p.employee_id) || { name: p.employee_name || '—' };
+    const ref = 'DP-' + p.permission_date.slice(0, 4) + '-' + String(p.id || '').slice(-5).toUpperCase();
+    const range = 'من الساعة ' + t12(p.time_from) + ' إلى الساعة ' + t12(p.time_to);
+    const row = (k, v) => '<tr><th>' + k + '</th><td>' + esc(v) + '</td></tr>';
+    const css = '.lvdoc .req{margin:22px 0;text-align:justify}.lvdoc .sign{margin-top:54px}';
+    return letterDoc(['<h2>إذن مغادرة</h2><p class="sub">إذن مباشر — للمعلومية</p>' +
+      '<div class="ref"><span>الرقم المرجعي: ' + esc(ref) + '</span><span>تاريخ الإصدار: ' + esc(issuedAt()) + '</span></div>' +
+      '<table class="info">' + row('اسم الموظف', e.name) + row('المسمى الوظيفي', e.title || '—') +
+      row('تاريخ الإذن', fullDay(p.permission_date)) + row('الفترة المأذونة', range) + '</table>' +
+      '<p class="req">يُسجل للموظف ' + esc(e.name) + ' إذن مغادرة مباشر دون حاجة إلى موافقة، يوم ' + esc(fullDay(p.permission_date)) + '، ' + esc(range) +
+      '. هذا الإذن للمعلومية ولا يؤثر في تسجيل البصمات أو حساب الحضور والراتب.</p>' +
+      '<div class="sign"><div>توقيع الموظف</div><div>إشعار الإدارة</div><div>ختم الشركة</div></div>'],
+    css, 'صادر من نظام الموارد البشرية');
+  }
+  function printDeparturePermission(id) {
+    const p = S.departurePermissions.find((x) => x.id === id);
+    if (!p) { toast('لم يتم العثور على إذن المغادرة.', true); return; }
+    const name = (p.employee_name || empName(p.employee_id)).replace(/\s+/g, '-');
+    previewDoc({ title: 'إذن مغادرة — ' + (p.employee_name || empName(p.employee_id)), name: 'إذن-مغادرة-' + name + '-' + p.permission_date, html: departurePermissionDocHtml(p) });
   }
   function attDay() {
     const t = todayStr(), now = nowMin(), c = ctx(), d = UI.attDate, sc = sched(c, d);
@@ -2155,7 +2128,7 @@ function amountWordsJOD(v) {
       '<div class="actions" style="align-items:center"><span class="note">تُحفظ أي تعديلات هنا تلقائياً لحظة تغييرها.</span><button class="btn btn-primary" type="submit">حفظ الإعدادات</button></div></form>';
     const hol = '<div class="list">' + (s.holidays.length ? s.holidays.slice().sort((a, b) => a.date.localeCompare(b.date)).map((h) => '<div class="li"><div><b>' + esc(h.name) + '</b><small>' + esc(F.full.format(dateObj(h.date))) + '</small></div><div class="end"><button class="btn btn-sm btn-danger" data-act="hol-del" data-v="' + esc(h.date) + '">حذف</button></div></div>').join('') : '<p class="note">لا توجد عطل رسمية مضافة. أضف عطل المملكة الرسمية حتى لا تُحسب غياباً.</p>') + '</div>' +
       '<form id="hol-form" data-form="hol" class="toolbar" style="margin-top:.8rem"><label class="field"><span>التاريخ</span><input type="date" name="date" required></label><label class="field grow"><span>اسم العطلة</span><input type="text" name="name" required placeholder="مثل: عيد الاستقلال"></label><button class="btn" type="submit">إضافة</button></form>';
-    const data = '<p class="note">صدّر نسخة احتياطية كاملة من بيانات النظام (الموظفون، الحضور والمغادرات، الإجازات، الرواتب، العملاء، المهام) واحفظها عندك، أو استرجع نسخة سابقة.</p><div class="actions" style="margin-top:.8rem"><button class="btn" data-act="backup">تنزيل نسخة احتياطية</button><label class="btn" for="restore-file">استرجاع نسخة</label><input type="file" id="restore-file" data-ch="restore" accept=".json" hidden></div>';
+    const data = '<p class="note">صدّر نسخة احتياطية كاملة من بيانات النظام (الموظفون، الحضور، أذونات المغادرة وسجلها التاريخي، الإجازات، الرواتب، العملاء، المهام) واحفظها عندك، أو استرجع نسخة سابقة.</p><div class="actions" style="margin-top:.8rem"><button class="btn" data-act="backup">تنزيل نسخة احتياطية</button><label class="btn" for="restore-file">استرجاع نسخة</label><input type="file" id="restore-file" data-ch="restore" accept=".json" hidden></div>';
     const b = S.bridge || {}, age = bridgeAge();
     const bstate = age == null ? '<p class="note">لم يتصل برنامج البصمة بعد. ثبّته على كمبيوتر المكتب ليصل كل بصمة إلى النظام خلال ثوانٍ.</p>'
       : '<p class="note">' + (age <= 10 ? chip(['متصل', 'ok']) : chip(['غير متصل', 'warn'])) + ' آخر اتصال ' + esc(new Date(b.last_seen).toLocaleString('ar-JO-u-nu-latn')) + (b.device ? ' · ' + esc(b.device) : '') + '</p>';
@@ -3207,9 +3180,9 @@ function amountWordsJOD(v) {
   /* ---------- actions ---------- */
   const ACT = {
     'att-tab': (el) => { UI.attTab = el.dataset.v; if (UI.route !== 'attendance') location.hash = 'attendance'; else render(); },
-    'departure-start': (el) => startDeparture(el.dataset.emp),
-    'departure-return': (el) => returnDeparture(el.dataset.emp, el.dataset.id),
-    'departure-reload': () => { UI.departuresLoaded = false; refreshDepartures(); },
+    'departure-permission-new': () => departurePermissionForm(),
+    'departure-permission-print': (el) => printDeparturePermission(el.dataset.id),
+    'departure-permission-reload': () => { UI.departurePermissionsLoaded = false; refreshDeparturePermissions(); },
     'att-day': (el) => { const v = Number(el.dataset.v); UI.attDate = v ? addDays(UI.attDate, v) : todayStr(); render(); },
     'att-emp': (el) => { UI.attEmp = UI.attEmp === el.dataset.v ? '' : el.dataset.v; render(); },
     'att-year-emp': (el) => { UI.attYearEmp = UI.attYearEmp === el.dataset.v ? '' : el.dataset.v; render(); },
@@ -3283,6 +3256,7 @@ function amountWordsJOD(v) {
         for (const t of ['settings', ...DOC_TABLES]) { const { data, error } = await sb.from(t).select('id,data'); if (error) throw error; all[t] = data; }
         const ad = await sb.from('attendance_days').select('date,data'); if (ad.error) throw ad.error; all.attendance_days = ad.data;
         all.employee_departures = await fetchAll(() => sb.from('employee_departures').select('*').order('departed_at'));
+        all.departure_permissions = await fetchAll(() => sb.from('departure_permissions').select('*').order('permission_date').order('time_from'));
         all.punches = await fetchAll(() => sb.from('punches').select('fp_id,punched_at,source,device').order('punched_at'));
         save('نسخة-احتياطية-الألفية-' + todayStr() + '.json', JSON.stringify(all));
       } catch (e) { toast(dbMsg(e), true); }
@@ -3445,6 +3419,7 @@ function amountWordsJOD(v) {
       for (const t of ['settings', ...DOC_TABLES]) if (Array.isArray(data[t]) && data[t].length) { const { error } = await sb.from(t).upsert(data[t]); if (error) throw error; }
       if (Array.isArray(data.attendance_days) && data.attendance_days.length) { const { error } = await sb.from('attendance_days').upsert(data.attendance_days); if (error) throw error; }
       if (Array.isArray(data.employee_departures) && data.employee_departures.length) { const { error } = await sb.from('employee_departures').upsert(data.employee_departures); if (error) throw error; }
+      if (Array.isArray(data.departure_permissions) && data.departure_permissions.length) { const { error } = await sb.from('departure_permissions').upsert(data.departure_permissions); if (error) throw error; }
       const ps = data.punches || [];
       for (let i = 0; i < ps.length; i += 500) { const { error } = await sb.from('punches').upsert(ps.slice(i, i + 500), { onConflict: 'fp_id,punched_at', ignoreDuplicates: true }); if (error) throw error; }
       await loadAll(); schedule(); toast('اكتمل الاسترجاع');
