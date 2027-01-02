@@ -1086,7 +1086,7 @@ function amountWordsJOD(v) {
     else if (hours) parts.push(int(hours) + (hours <= 10 ? ' ساعات' : ' ساعة'));
     if (mins === 1) parts.push('دقيقة واحدة');
     else if (mins === 2) parts.push('دقيقتان');
-    else if (mins) parts.push(int(mins) + (mins <= 10 ? ' دقائق' : ' دقيقة'));
+    else if (mins) parts.push(int(mins) + (mins >= 3 && mins <= 10 ? ' دقائق' : ' دقيقة'));
     return parts.length ? parts.join(' و') : '0 دقيقة';
   };
   const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
@@ -1154,7 +1154,7 @@ function amountWordsJOD(v) {
   let sb = null;
   const dbMsg = (e) => {
     const c = e && e.code, m = String((e && e.message) || '');
-    if (c === '42501' || /row-level security/i.test(m)) return 'لا تملك صلاحية الحفظ في هذا النظام.';
+    if (c === '42501' || /row-level security/i.test(m)) return 'لا تملك صلاحية تنفيذ هذه العملية في هذا النظام.';
     if (c === 'PGRST301' || /jwt/i.test(m)) return 'انتهت الجلسة. سجّل الدخول من جديد.';
     if (/fetch|network|Failed to/i.test(m)) return 'تعذّر الاتصال بالخادم. تأكد من الإنترنت ثم أعد المحاولة.';
     return 'تعذّر الحفظ. أعد المحاولة.';
@@ -1499,9 +1499,10 @@ function amountWordsJOD(v) {
         ? recs(rows.map(({ p, name, range }) => rec({
           av: name, title: esc(shortName(name)), sub: 'من ' + esc(range) + ' · المدة ' + esc(durationLabel(durationMinutes(p.time_from, p.time_to))),
           end: '<button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button>',
+          body: '<div class="rec-a"><button class="btn btn-sm btn-danger" data-act="departure-permission-delete" data-id="' + esc(p.id) + '">حذف الإذن</button></div>',
         })))
         : '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الموظف</th><th>من الساعة</th><th>إلى الساعة</th><th>المدة</th><th></th></tr></thead><tbody>' +
-          rows.map(({ p, name, duration }) => '<tr><td>' + esc(name) + '</td><td class="num">' + esc(t12(p.time_from)) + '</td><td class="num">' + esc(t12(p.time_to)) + '</td><td>' + esc(duration) + '</td><td><button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button></td></tr>').join('') +
+          rows.map(({ p, name, duration }) => '<tr><td>' + esc(name) + '</td><td class="num">' + esc(t12(p.time_from)) + '</td><td class="num">' + esc(t12(p.time_to)) + '</td><td>' + esc(duration) + '</td><td><div class="actions"><button class="btn btn-sm" data-act="departure-permission-print" data-id="' + esc(p.id) + '">عرض الإذن</button><button class="btn btn-sm btn-danger" data-act="departure-permission-delete" data-id="' + esc(p.id) + '">حذف الإذن</button></div></td></tr>').join('') +
           '</tbody></table></div>'
       : empty('لا توجد أذونات مسجلة اليوم', 'ستظهر هنا فترات المغادرة التي سُجلت لهذا اليوم.');
     return card('إذن مغادرة', '<p class="note" style="margin:0 0 .7rem">سجّل الفترة المأذونة يدوياً. الإذن مباشر للمعلومية فقط، ولا يتطلب موافقة ولا يغيّر البصمات أو حسابات الحضور والرواتب.</p>' +
@@ -1569,6 +1570,18 @@ function amountWordsJOD(v) {
     if (!p) { toast('لم يتم العثور على إذن المغادرة.', true); return; }
     const name = (p.employee_name || empName(p.employee_id)).replace(/\s+/g, '-');
     previewDoc({ title: 'إذن مغادرة — ' + (p.employee_name || empName(p.employee_id)), name: 'إذن-مغادرة-' + name + '-' + p.permission_date, html: departurePermissionDocHtml(p) });
+  }
+  function deleteDeparturePermission(id) {
+    const p = S.departurePermissions.find((x) => x.id === id);
+    if (!p) { toast('لم يتم العثور على إذن المغادرة.', true); return; }
+    const name = p.employee_name || empName(p.employee_id);
+    confirmBox('حذف إذن المغادرة', 'سيُحذف إذن ' + esc(name) + ' من ' + esc(t12(p.time_from)) + ' إلى ' + esc(t12(p.time_to)) +
+      ' نهائياً. بعد الحذف يمكنك تسجيل الفترة الصحيحة. لن تتأثر البصمات أو الحضور أو الراتب.', 'حذف الإذن', async () => {
+      const { error } = await sb.from('departure_permissions').delete().eq('id', p.id);
+      if (error) throw error;
+      applyRow('departure_permissions', { id: p.id }, true);
+      schedule(); toast('تم حذف إذن المغادرة');
+    });
   }
   function attDay() {
     const t = todayStr(), now = nowMin(), c = ctx(), d = UI.attDate, sc = sched(c, d);
@@ -3203,6 +3216,7 @@ function amountWordsJOD(v) {
     'att-tab': (el) => { UI.attTab = el.dataset.v; if (UI.route !== 'attendance') location.hash = 'attendance'; else render(); },
     'departure-permission-new': () => departurePermissionForm(),
     'departure-permission-print': (el) => printDeparturePermission(el.dataset.id),
+    'departure-permission-delete': (el) => deleteDeparturePermission(el.dataset.id),
     'departure-permission-reload': () => { UI.departurePermissionsLoaded = false; refreshDeparturePermissions(); },
     'att-day': (el) => { const v = Number(el.dataset.v); UI.attDate = v ? addDays(UI.attDate, v) : todayStr(); render(); },
     'att-emp': (el) => { UI.attEmp = UI.attEmp === el.dataset.v ? '' : el.dataset.v; render(); },
