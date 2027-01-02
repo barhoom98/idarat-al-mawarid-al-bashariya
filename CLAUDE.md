@@ -30,6 +30,7 @@ Internal HR web app for شركة الألفية للخدمات الضريبية 
 - `push_subs (endpoint pk, data jsonb = PushSubscription.toJSON(), device, email, created_at, last_ok, last_error)`: devices that get task reminders (admins via RLS). `private.push_config` (one row: VAPID pair, `cron_key`) is reachable only through service-role RPCs `push_config()`, `push_config_set_vapid()`, `task_mark_reminded()` (migration `20261123000000_task_reminders.sql`).
 - `attendance_days (date pk, data jsonb)`: manual corrections only — `data.rec[employeeId] = {in, out, mark: 'field'|'' , note}`.
 - `punches (fp_id, punched_at timestamp local Amman time, source import|device|manual, unique(fp_id, punched_at))`: raw fingerprint events. Employees map via `employees.data.fp_id`.
+- `employee_departures (id, employee_id, employee_name, departed_at, returned_at)`: informational workday departures, separate from attendance and payroll; at most one open departure per employee. Admin-only RLS.
 - `bridge (id 'main', key, last_seen, device)`: office bridge key + heartbeat.
 - `app_admins (email)`: who may use the app. RLS on every table: `private.is_admin()` (JWT email in app_admins).
 - Realtime publication includes all of the above; the app subscribes to `postgres_changes` on schema public.
