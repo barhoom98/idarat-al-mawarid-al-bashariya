@@ -13,7 +13,7 @@ const stub = `(() => {
     payroll: [], attendance_days: [
       { date: '2026-10-26', data: { rec: { 'emp-03': { mark: 'field', note: 'مهمة خارجية' } } } },
       { date: '2026-10-25', data: { rec: { 'emp-02': { in: '08:40' }, 'emp-03': { in: '08:41' } } } },
-    ], punches: [], bridge: [{ id: 'main', key: 'abc123', last_seen: new Date(Date.now() - 120000).toISOString(), device: 'office' }] };
+    ], punches: [], employee_departures: [], bridge: [{ id: 'main', key: 'abc123', last_seen: new Date(Date.now() - 120000).toISOString(), device: 'office' }] };
   const names = ['المدير العام','موظف أول','موظف ثانٍ','موظف ثالث','موظفة رابعة','موظفة خامسة','موظفة سادسة'];
   names.forEach((n, i) => T.employees.push({ id: 'emp-0' + (i + 1), data: { annual_days: i === 1 ? 21 : 14, leave_open_balance: i === 1 ? 27 : 0, leave_open_date: '2026-10-31', name: n, title: i ? 'محاسب' : 'المدير العام', phone: i === 6 ? '' : '+962 7 9000 000' + (i + 1), fp_id: String(i + 1), basic_salary: [1000,600,600,600,500,500,500][i], allowances: 30, ssc: true, track: i !== 6, active: true, order: i + 1, hire_date: '2022-03-01' } }));
   T.employees[5].data.active = false; T.employees[6].data.field_from = '2026-10-28'; T.employees[6].data.field_to = '2026-12-31'; T.employees[0].data.board = { amount: 1200, tax: 40 }; // inactive employee; field work; board member statement
@@ -36,27 +36,44 @@ const stub = `(() => {
     { fp_id: '5', punched_at: '2026-10-28 17:20:00', source: 'device' },
   );
   function Q(table) { this.t = table; this.f = []; this.r = null; this.single = false; this.op = 'select'; }
-  Q.prototype.select = function () { return this; };
+  Q.prototype.select = function () { this.returning = true; return this; };
   Q.prototype.eq = function (k, v) { this.f.push((x) => (x[k] ?? (x.data && x.data[k])) === v); return this; };
   Q.prototype.gte = function (k, v) { this.f.push((x) => String(x[k]) >= v); return this; };
   Q.prototype.lte = function (k, v) { this.f.push((x) => String(x[k]) <= v); return this; };
+  Q.prototype.lt = function (k, v) { this.f.push((x) => String(x[k]) < v); return this; };
+  Q.prototype.is = function (k, v) { this.f.push((x) => v === null ? x[k] == null : x[k] === v); return this; };
   Q.prototype.order = function () { return this; };
   Q.prototype.range = function (a, b) { this.r = [a, b]; return this; };
   Q.prototype.maybeSingle = function () { this.single = true; return this; };
+  Q.prototype.insert = function (rows) { this.op = 'insert'; this.rows = Array.isArray(rows) ? rows : [rows]; return this; };
   Q.prototype.upsert = function (rows) { this.op = 'upsert'; this.rows = Array.isArray(rows) ? rows : [rows]; return this; };
   Q.prototype.update = function (v) { this.op = 'update'; this.val = v; return this; };
   Q.prototype.delete = function () { this.op = 'delete'; return this; };
   Q.prototype.then = function (res, rej) {
     const tb = (T[this.t] = T[this.t] || []);
     let out;
-    if (this.op === 'upsert') { this.rows.forEach((r) => { const k = r.id ?? r.date; const i = tb.findIndex((x) => (x.id ?? x.date) === k && k != null); if (i >= 0) tb[i] = r; else tb.push(r); }); out = { data: this.rows, error: null }; }
-    else if (this.op === 'update') { tb.filter((x) => this.f.every((f) => f(x))).forEach((x) => Object.assign(x, this.val)); out = { data: null, error: null }; }
+    if (this.op === 'insert') {
+      const inserted = [];
+      for (const r of this.rows) {
+        if (this.t === 'employee_departures' && tb.some((x) => x.employee_id === r.employee_id && x.returned_at == null)) return Promise.resolve({ data: null, error: { code: '23505', message: 'one open departure per employee' } }).then(res, rej);
+        const row = { ...r, departed_at: r.departed_at || new Date().toISOString(), returned_at: r.returned_at || null };
+        tb.push(row); inserted.push(row);
+      }
+      out = { data: inserted, error: null };
+    }
+    else if (this.op === 'upsert') { this.rows.forEach((r) => { const k = r.id ?? r.date; const i = tb.findIndex((x) => (x.id ?? x.date) === k && k != null); if (i >= 0) tb[i] = r; else tb.push(r); }); out = { data: this.rows, error: null }; }
+    else if (this.op === 'update') { const rows = tb.filter((x) => this.f.every((f) => f(x))); rows.forEach((x) => Object.assign(x, this.val)); out = { data: this.returning ? rows : null, error: null }; }
     else if (this.op === 'delete') { T[this.t] = tb.filter((x) => !this.f.every((f) => f(x))); out = { data: null, error: null }; }
     else { let d = tb.filter((x) => this.f.every((f) => f(x))); if (this.r) d = d.slice(this.r[0], this.r[1] + 1); out = { data: this.single ? d[0] || null : d, error: null }; }
     return Promise.resolve(JSON.parse(JSON.stringify(out))).then(res, rej);
   };
   const session = { user: { id: 'u1', email: window.__oldEmail ? 'old@example.com' : 'alabed@users.millennium-hr.invalid' } }; const fresh = { user: { id: 'u1', email: 'alabed@users.millennium-hr.invalid' } };
-  const client = { from: (t) => new Q(t), functions: { invoke: async (name, o) => { (window.__inv = window.__inv || []).push([name, o && o.body]); return { data: o && o.body && o.body.mode === 'key' ? { key: 'BAAA' } : { ok: true }, error: null }; } }, channel: () => ({ on() { return this; }, subscribe() { return this; } }),
+  const client = { from: (t) => new Q(t), rpc: async (name, args) => {
+    if (name !== 'close_employee_departure') return { data: null, error: { message: 'unknown rpc' } };
+    const row = T.employee_departures.find((x) => x.id === args.p_departure_id && x.returned_at == null);
+    if (!row) return { data: [], error: null };
+    row.returned_at = new Date().toISOString(); return { data: [row], error: null };
+  }, functions: { invoke: async (name, o) => { (window.__inv = window.__inv || []).push([name, o && o.body]); return { data: o && o.body && o.body.mode === 'key' ? { key: 'BAAA' } : { ok: true }, error: null }; } }, channel: () => ({ on() { return this; }, subscribe() { return this; } }),
     auth: { getSession: async () => ({ data: { session: window.__loggedOut ? null : session } }), refreshSession: async () => { window.__refreshed = true; return { data: { session: fresh }, error: null }; }, onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signInWithPassword: async (c) => { window.__signedWith = c.email; return { data: { session: fresh }, error: null }; }, signOut: async () => ({}), updateUser: async () => ({ error: null }) } };
 
   window.__xl = { merges: [], rows: {} };
@@ -110,7 +127,7 @@ const stub = `(() => {
     if (bar.shown !== (label === 'phone') || bar.items !== 5) errs.push(label + ': tab bar ' + JSON.stringify(bar));
     if (label === 'phone') {
       await p.goto('http://app.local/#attendance'); await p.waitForTimeout(300);
-      for (const tab of ['month', 'import', 'day']) { await p.evaluate((v) => document.querySelector('[data-act="att-tab"][data-v="' + v + '"]').click(), tab); await p.waitForTimeout(250); await sideways('attendance/' + tab); }
+      for (const tab of ['month', 'import', 'day', 'departures']) { await p.evaluate((v) => document.querySelector('[data-act="att-tab"][data-v="' + v + '"]').click(), tab); await p.waitForTimeout(250); await sideways('attendance/' + tab); }
       await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="month"]').click()); await p.waitForTimeout(200);
       await p.evaluate(() => document.querySelector('[data-act="att-emp"]').click()); await p.waitForTimeout(250); await sideways('attendance/month of one employee');
       await p.goto('http://app.local/#clients'); await p.waitForTimeout(400);
@@ -126,6 +143,19 @@ const stub = `(() => {
       const went = await p.evaluate(() => location.hash === '#clients' && !document.querySelector('.modal') && document.querySelector('#tabbar [data-act="more"]').getAttribute('aria-current') === 'page');
       if (!went) errs.push('phone: «المزيد» did not open the clients page');
     }
+    // Departures are informational, recorded once per employee, and do not touch attendance or payroll data.
+    await p.goto('http://app.local/#attendance'); await p.waitForTimeout(250);
+    await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="departures"]').click());
+    await p.waitForSelector('[data-act="departure-start"][data-emp="emp-02"]');
+    const beforeDepartures = await p.evaluate(() => JSON.stringify({ days: window.__T.attendance_days, punches: window.__T.punches, payroll: window.__T.payroll }));
+    await p.evaluate(() => { const b = document.querySelector('[data-act="departure-start"][data-emp="emp-02"]'); b.click(); b.click(); });
+    await p.waitForFunction(() => window.__T.employee_departures.length === 1 && !!document.querySelector('[data-act="departure-return"][data-emp="emp-02"]'));
+    const startedDeparture = await p.evaluate(() => ({ rows: window.__T.employee_departures.length, id: window.__T.employee_departures[0].id, employee: window.__T.employee_departures[0].employee_id, departed: window.__T.employee_departures[0].departed_at }));
+    await p.click('[data-act="departure-return"][data-emp="emp-02"]');
+    await p.waitForFunction(() => !!window.__T.employee_departures[0].returned_at && document.querySelector('#view').textContent.includes('عائد'));
+    const departureResult = await p.evaluate(() => ({ rows: window.__T.employee_departures.length, returned: window.__T.employee_departures[0].returned_at, history: document.querySelector('#view').textContent.includes('سجل مغادرات اليوم'), snapshot: JSON.stringify({ days: window.__T.attendance_days, punches: window.__T.punches, payroll: window.__T.payroll }) }));
+    if (startedDeparture.rows !== 1 || startedDeparture.employee !== 'emp-02' || !startedDeparture.departed || !departureResult.returned || !departureResult.history || departureResult.snapshot !== beforeDepartures)
+      errs.push(label + ': departure/return history isolation ' + JSON.stringify({ startedDeparture, departureResult }));
     // emergency leave uses the existing leave record, opens its print/PDF preview, and cannot be duplicated or recorded on a day off
     const openAttendanceDay = async (date) => {
       await p.goto('http://app.local/#attendance'); await p.waitForSelector('[data-act="att-tab"][data-v="day"]');
