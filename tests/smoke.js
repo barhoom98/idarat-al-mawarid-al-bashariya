@@ -63,7 +63,10 @@ const stub = `(() => {
     }
     else if (this.op === 'upsert') { this.rows.forEach((r) => { const k = r.id ?? r.date; const i = tb.findIndex((x) => (x.id ?? x.date) === k && k != null); if (i >= 0) tb[i] = r; else tb.push(r); }); out = { data: this.rows, error: null }; }
     else if (this.op === 'update') { const rows = tb.filter((x) => this.f.every((f) => f(x))); rows.forEach((x) => Object.assign(x, this.val)); out = { data: this.returning ? rows : null, error: null }; }
-    else if (this.op === 'delete') { T[this.t] = tb.filter((x) => !this.f.every((f) => f(x))); out = { data: null, error: null }; }
+    else if (this.op === 'delete') {
+      if (this.t === 'departure_permissions' && window.__denyDepartureDelete) return Promise.resolve({ data: null, error: { code: '42501', message: 'row-level security violation' } }).then(res, rej);
+      T[this.t] = tb.filter((x) => !this.f.every((f) => f(x))); out = { data: null, error: null };
+    }
     else { let d = tb.filter((x) => this.f.every((f) => f(x))); if (this.r) d = d.slice(this.r[0], this.r[1] + 1); out = { data: this.single ? d[0] || null : d, error: null }; }
     return Promise.resolve(JSON.parse(JSON.stringify(out))).then(res, rej);
   };
@@ -155,13 +158,17 @@ const stub = `(() => {
       await p.click('[data-act="departure-permission-new"]');
       await p.waitForSelector('#mform select[name="employee_id"]');
       await p.selectOption('#mform select[name="employee_id"]', 'emp-02');
-      await p.$eval('#mform input[name="time_from"]', (el, v) => { el.value = v; }, from);
-      await p.$eval('#mform input[name="time_to"]', (el, v) => { el.value = v; }, to);
+      await p.$eval('#mform input[name="time_from"]', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, from);
+      await p.$eval('#mform input[name="time_to"]', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, to);
       const date = await p.$eval('#mform input[name="permission_date"]', (el) => el.value);
+      const duration = await p.$eval('#departure-permission-duration', (el) => el.textContent);
       await p.click('#msubmit');
-      return date;
+      return { date, duration };
     };
-    const permissionDate = await createPermission('09:15', '11:20');
+    const firstPermissionForm = await createPermission('09:15', '11:20');
+    const permissionDate = firstPermissionForm.date;
+    if (firstPermissionForm.duration !== 'ساعتان و5 دقائق')
+      errs.push(label + ': form duration calculation ' + JSON.stringify(firstPermissionForm));
     await p.waitForSelector('.doc-wrap .lvdoc');
     const firstPermissionDoc = await p.evaluate(() => {
       const doc = document.querySelector('.doc-wrap .lvdoc'), sheet = doc && doc.querySelector('.sheet');
@@ -181,7 +188,8 @@ const stub = `(() => {
     }));
     if (firstPermission.rows !== 1 || firstPermission.row.employee_id !== 'emp-02' || firstPermission.row.time_from !== '09:15' || firstPermission.row.time_to !== '11:20' ||
       !firstPermissionDoc.text.includes('9:15 ص') || !firstPermissionDoc.text.includes('11:20 ص') || !firstPermissionDoc.text.includes(permissionDate.split('-').reverse().join('/')) ||
-      firstPermissionDoc.sheets !== 1 || !firstPermissionDoc.pdf || !firstPermissionDoc.print || !firstPermission.pdfSource.includes('11:20 ص') ||
+      !firstPermissionDoc.text.includes('ساعتان و5 دقائق') || firstPermissionDoc.sheets !== 1 || !firstPermissionDoc.pdf || !firstPermissionDoc.print ||
+      !firstPermission.pdfSource.includes('11:20 ص') || !firstPermission.pdfSource.includes('ساعتان و5 دقائق') ||
       firstPermission.pdfBlob !== 'application/pdf' || !firstPermission.downloads.includes(expectedPdf) || firstPermission.snapshot !== beforeDepartures)
       errs.push(label + ': permission form/document/PDF/isolation ' + JSON.stringify({ firstPermission, firstPermissionDoc, expectedPdf }));
     await p.click('[data-act="modal-close"]');
@@ -199,20 +207,46 @@ const stub = `(() => {
     if (overlap.count !== 2 || !overlap.error.includes('تتداخل'))
       errs.push(label + ': overlapping permission was not rejected ' + JSON.stringify(overlap));
     await p.click('[data-act="modal-close"]');
+    const wrongPermissionId = firstPermission.row.id;
+    const deleteSelector = (id) => '[data-act="departure-permission-delete"][data-id="' + id + '"]';
+    await p.click(deleteSelector(wrongPermissionId));
+    await p.waitForSelector('.modal[aria-label="حذف إذن المغادرة"]');
+    if (await p.evaluate(() => window.__T.departure_permissions.length) !== 2) errs.push(label + ': opening delete confirmation removed a permission');
+    await p.click('[data-act="modal-close"]');
+    await p.click(deleteSelector(wrongPermissionId));
+    await p.waitForSelector('.modal[aria-label="حذف إذن المغادرة"]');
+    await p.click('#msubmit');
+    await p.waitForFunction((id) => window.__T.departure_permissions.length === 1 && !window.__T.departure_permissions.some((x) => x.id === id), wrongPermissionId);
+    await p.evaluate(() => { window.__denyDepartureDelete = true; });
+    const remainingId = await p.evaluate(() => window.__T.departure_permissions[0].id);
+    await p.click(deleteSelector(remainingId));
+    await p.waitForSelector('.modal[aria-label="حذف إذن المغادرة"]');
+    await p.click('#msubmit');
+    await p.waitForFunction(() => !document.getElementById('merr').hidden);
+    const deniedDelete = await p.evaluate(() => ({ count: window.__T.departure_permissions.length, error: document.getElementById('merr').textContent }));
+    if (deniedDelete.count !== 1 || !deniedDelete.error.includes('صلاحية'))
+      errs.push(label + ': RLS-denied delete changed the permission ' + JSON.stringify(deniedDelete));
+    await p.evaluate(() => { window.__denyDepartureDelete = false; });
+    await p.click('[data-act="modal-close"]');
+    const correctedPermission = await createPermission('10:00', '11:20');
+    if (correctedPermission.duration !== 'ساعة واحدة و20 دقيقة') errs.push(label + ': corrected permission duration ' + JSON.stringify(correctedPermission));
+    await p.waitForFunction(() => window.__T.departure_permissions.length === 2 && !!document.querySelector('.doc-wrap .lvdoc'));
+    await p.click('[data-act="modal-close"]');
     await p.click('[data-act="departure-permission-print"]');
     await p.waitForSelector('.doc-wrap .lvdoc');
     const historyDoc = await p.$eval('.doc-wrap .lvdoc', (el) => el.textContent);
-    if (!historyDoc.includes('إذن مغادرة') || !historyDoc.includes('9:15 ص')) errs.push(label + ': saved permission cannot be reopened from today history');
+    if (!historyDoc.includes('إذن مغادرة') || !historyDoc.includes('10:00 ص')) errs.push(label + ': saved permission cannot be reopened from today history');
     if (label === 'phone') await sideways('departure permission history document');
     await p.click('[data-act="modal-close"]');
     const permissionResult = await p.evaluate((before) => ({
       count: window.__T.departure_permissions.length,
       history: document.querySelector('#view').textContent.includes('أذونات اليوم'),
-      ranges: document.querySelector('#view').textContent.includes('9:15 ص') && document.querySelector('#view').textContent.includes('12:00 م'),
+      ranges: document.querySelector('#view').textContent.includes('10:00 ص') && document.querySelector('#view').textContent.includes('12:00 م'),
+      duration: document.querySelector('#view').textContent.includes('ساعة واحدة و20 دقيقة'),
       snapshot: JSON.stringify({ days: window.__T.attendance_days, punches: window.__T.punches, payroll: window.__T.payroll, legacy: window.__T.employee_departures }),
       before,
     }), beforeDepartures);
-    if (permissionResult.count !== 2 || !permissionResult.history || !permissionResult.ranges || permissionResult.snapshot !== permissionResult.before)
+    if (permissionResult.count !== 2 || !permissionResult.history || !permissionResult.ranges || !permissionResult.duration || permissionResult.snapshot !== permissionResult.before)
       errs.push(label + ': permission history/isolation ' + JSON.stringify(permissionResult));
     // emergency leave uses the existing leave record, opens its print/PDF preview, and cannot be duplicated or recorded on a day off
     const openAttendanceDay = async (date) => {

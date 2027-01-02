@@ -31,7 +31,7 @@ Internal HR web app for شركة الألفية للخدمات الضريبية 
 - `attendance_days (date pk, data jsonb)`: manual corrections only — `data.rec[employeeId] = {in, out, mark: 'field'|'' , note}`.
 - `punches (fp_id, punched_at timestamp local Amman time, source import|device|manual, unique(fp_id, punched_at))`: raw fingerprint events. Employees map via `employees.data.fp_id`.
 - `employee_departures (id, employee_id, employee_name, departed_at, returned_at)`: legacy actual exit/return events from the first departure workflow. These records remain intact and are not treated as permissions.
-- `departure_permissions (id, employee_id, employee_name, permission_date, time_from, time_to, created_at)`: direct, informational same-day departure permits; multiple non-overlapping time ranges per employee/day are allowed. Admin-only RLS; creation is serialized per employee/day.
+- `departure_permissions (id, employee_id, employee_name, permission_date, time_from, time_to, created_at)`: direct, informational same-day departure permits; multiple non-overlapping time ranges per employee/day are allowed. Admin-only RLS covers deletion; the UI requires confirmation before deleting, and creation is serialized per employee/day.
 - The departure-permissions migration is additive. It does not convert or delete legacy `employee_departures` rows; backups and restores include both tables.
 - `bridge (id 'main', key, last_seen, device)`: office bridge key + heartbeat.
 - `app_admins (email)`: who may use the app. RLS on every table: `private.is_admin()` (JWT email in app_admins).
