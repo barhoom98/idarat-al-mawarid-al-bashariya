@@ -6,7 +6,7 @@ const assert = require('assert/strict');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const pure = html.slice(html.indexOf('/*PURE-START*/'), html.indexOf('/*PURE-END*/'));
-const P = new Function(pure + '\nreturn { mergeSettings, evalDay, monthSummary, summarizeAttendanceRows, payrollRow, attendanceReportPayroll, collapsePunches, fpIds, fieldPeriodOn, parseTaskSpeech, waNumber, amountWordsJOD };')();
+const P = new Function(pure + '\nreturn { mergeSettings, evalDay, monthSummary, summarizeAttendanceRows, payrollRow, attendanceReportPayroll, leaveBalance, collapsePunches, fpIds, fieldPeriodOn, parseTaskSpeech, waNumber, amountWordsJOD };')();
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
@@ -64,7 +64,7 @@ test('attendance report doubles lateness only and excludes absence and early-dep
   assert.equal(payroll.lateMin, 30); // 20 late + 10 early
   assert.equal(payroll.lateDed, 1.25); // payroll keeps the existing single-rate calculation
   assert.equal(payroll.ded, 51.25);
-  const before = JSON.parse(JSON.stringify(payroll));
+  const before = { ...payroll };
   assert.deepEqual(P.attendanceReportPayroll(payroll, 20, true), { lateDed: 1.667, ded: 31.667, net: Math.round((payroll.gross - 31.667) * 1000) / 1000 });
   assert.deepEqual(payroll, before);
   assert.deepEqual(P.attendanceReportPayroll(payroll, 20, false), { lateDed: 0, ded: 30, net: Math.round((payroll.gross - 30) * 1000) / 1000 });
@@ -103,6 +103,33 @@ test('standing field-work period', () => {
   assert.equal(s('2026-11-05'), 'leave');    // leave wins
   assert.equal(s('2026-12-25'), 'holiday');  // holiday stays a holiday
   assert.equal(P.fieldPeriodOn(emp, '2027-01-02'), false);
+});
+
+test('emergency leave stays separate from annual balance and paid leave is not absence or unpaid', () => {
+  const settings = P.mergeSettings(null);
+  const emp = { id: 'e1', annual_days: 14, carry: 1 };
+  const ctx = { settings, days: {}, leaves: [
+    { employee_id: 'e1', type: 'annual', status: 'approved', start: '2026-11-02', end: '2026-11-03', days: 2 },
+    { employee_id: 'e1', type: 'emergency', status: 'approved', start: '2026-11-04', end: '2026-11-06', days: 3 },
+    { employee_id: 'e1', type: 'emergency', status: 'pending', start: '2026-11-07', end: '2026-11-07', days: 1 },
+    { employee_id: 'e1', type: 'emergency', status: 'rejected', start: '2026-11-08', end: '2026-11-08', days: 1 },
+  ] };
+  const balance = P.leaveBalance(ctx, emp, '2026', '2026-12-01');
+  assert.equal(balance.annual, 2);
+  assert.equal(balance.emergency, 3);
+  assert.equal(balance.left, 13);
+  const day = P.evalDay({ settings, days: {}, leaves: [ctx.leaves[1]] }, emp, '2026-11-04', '2026-12-01', 600);
+  const summary = P.summarizeAttendanceRows([day]);
+  assert.equal(day.status, 'leave');
+  assert.equal(summary.absent, 0);
+  assert.equal(summary.unpaid, 0);
+  assert.equal(summary.leave, 1);
+
+  const opened = P.leaveBalance({ ...ctx, leaves: ctx.leaves.slice(0, 2) }, {
+    ...emp, leave_open_balance: 8, leave_open_date: '2026-10-31',
+  }, '2026', '2026-12-01');
+  assert.equal(opened.annual, 2);
+  assert.equal(opened.left, Math.round((opened.base + opened.earned - 2) * 100) / 100);
 });
 
 test('a missing punch takes the start or the end of the working day', () => {

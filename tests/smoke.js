@@ -126,6 +126,41 @@ const stub = `(() => {
       const went = await p.evaluate(() => location.hash === '#clients' && !document.querySelector('.modal') && document.querySelector('#tabbar [data-act="more"]').getAttribute('aria-current') === 'page');
       if (!went) errs.push('phone: «المزيد» did not open the clients page');
     }
+    // emergency leave uses the existing leave record, opens its print/PDF preview, and cannot be duplicated or recorded on a day off
+    const openAttendanceDay = async (date) => {
+      await p.goto('http://app.local/#attendance'); await p.waitForSelector('[data-act="att-tab"][data-v="day"]');
+      await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="day"]').click());
+      await p.waitForSelector('#att-date');
+      await p.evaluate((d) => { const el = document.getElementById('att-date'); el.value = d; el.dispatchEvent(new Event('change', { bubbles: true })); }, date);
+      await p.waitForTimeout(180);
+      await p.evaluate(() => { const el = document.querySelector('[data-act="att-edit"][data-emp="emp-02"]'); if (!el) throw new Error('employee attendance editor missing'); el.click(); });
+      await p.waitForTimeout(180);
+    };
+    await openAttendanceDay('2026-10-09'); // Friday
+    const typeOptions = await p.$eval('#mform select[name="mark"]', (el) => Array.from(el.options, (o) => o.value));
+    if (!typeOptions.includes('field') || !typeOptions.includes('emergency')) errs.push(label + ': day type options ' + JSON.stringify(typeOptions));
+    await p.selectOption('#mform select[name="mark"]', 'emergency');
+    await p.click('#msubmit'); await p.waitForTimeout(120);
+    const blockedHoliday = await p.$eval('#merr', (el) => !el.hidden && el.textContent.includes('عطلة'));
+    const holidayLeaveCount = await p.evaluate(() => window.__T.leaves.filter((l) => l.data.employee_id === 'emp-02' && l.data.type === 'emergency' && l.data.start === '2026-10-09').length);
+    if (!blockedHoliday || holidayLeaveCount) errs.push(label + ': emergency leave was not blocked on a non-working day');
+    await p.click('[data-act="modal-close"]');
+    await openAttendanceDay('2026-10-04');
+    await p.selectOption('#mform select[name="mark"]', 'emergency');
+    const punchCountBeforeLeave = await p.evaluate(() => window.__T.punches.length);
+    await p.click('#msubmit'); await p.waitForTimeout(450);
+    const emergencyDoc = await p.evaluate(() => {
+      const doc = document.querySelector('.doc-wrap .lvdoc');
+      const leave = window.__T.leaves.find((l) => l.data.employee_id === 'emp-02' && l.data.type === 'emergency' && l.data.start === '2026-10-04');
+      return { saved: !!leave && leave.data.status === 'approved' && leave.data.days === 1, title: !!doc && doc.textContent.includes('تم اعتماد إجازة طارئة'), annualBalanceHidden: !!doc && !doc.textContent.includes('رصيد الإجازات'), pdf: !!document.querySelector('[data-act="doc-pdf"]'), punches: window.__T.punches.length };
+    });
+    if (!emergencyDoc.saved || !emergencyDoc.title || !emergencyDoc.annualBalanceHidden || !emergencyDoc.pdf || emergencyDoc.punches !== punchCountBeforeLeave) errs.push(label + ': emergency leave workflow ' + JSON.stringify(emergencyDoc));
+    await p.click('[data-act="modal-close"]');
+    await openAttendanceDay('2026-10-04');
+    await p.click('#msubmit'); await p.waitForTimeout(450);
+    const duplicateCount = await p.evaluate(() => window.__T.leaves.filter((l) => l.data.employee_id === 'emp-02' && l.data.type === 'emergency' && l.data.start === '2026-10-04').length);
+    if (duplicateCount !== 1) errs.push(label + ': repeated emergency leave selection created ' + duplicateCount + ' records');
+    await p.click('[data-act="modal-close"]');
     // annual attendance: active tracked employees only, a 10-minute grace, monthly drill-down and overtime totals
     await p.goto('http://app.local/#attendance'); await p.waitForTimeout(300);
     await p.evaluate(() => document.querySelector('[data-act="att-tab"][data-v="year"]').click());

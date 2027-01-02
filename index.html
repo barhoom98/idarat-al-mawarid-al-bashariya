@@ -1055,7 +1055,7 @@ function amountWordsJOD(v) {
 (() => {
   'use strict';
   const MARK = document.querySelector('.brand img').getAttribute('src');
-  const APP_VERSION = '2026.12.30-2';
+  const APP_VERSION = '2027.01.02';
   /* Usernames sign in through Supabase Auth as <name>@USER_DOMAIN (a reserved, never-mailed domain); an address with @ is used as is. */
   const USER_DOMAIN = 'users.millennium-hr.invalid';
   const loginEmail = (u) => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u.replace(/\s+/g, '') + '@' + USER_DOMAIN; };
@@ -1593,7 +1593,7 @@ function amountWordsJOD(v) {
         const earnedCell = b.mode === 'open' ? num(b.earned) : num(b.earned) + '<div class="muted" style="font-size:var(--t-xs)">لسنة ' + esc(y) + '</div>';
         return '<tr><td>' + esc(e.name) + '</td><td class="n">' + int(b.perYear) + '</td><td class="n">' + baseCell + '</td><td class="n">' + earnedCell + '</td><td class="n">' + num(b.annual) + '</td><td class="n"><b class="num ' + (b.left < 0 ? 'due-bad' : '') + '" style="font-size:var(--t-md)">' + num(b.left) + '</b></td><td class="n">' + int(b.sick) + ' / ' + int(S.settings.sick_leave) + '</td><td class="n">' + int(b.emergency) + '</td><td class="n">' + int(b.unpaid) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     const years = [...new Set([today0.slice(0, 4), String(Number(today0.slice(0, 4)) + 1), ...S.leaves.map((l) => l.start.slice(0, 4))])].sort().reverse();
-    out += card('أرصدة الإجازات', bal, { flush: true, note: 'الرصيد الحالي = الرصيد المدوّر + ما يُكتسب بنهاية كل شهر بعده − الإجازات السنوية المعتمدة بعده. الموظف بلا رصيد مدوّر يُحسب له رصيد السنة كاملة.', actions: '<label class="field" style="min-width:7rem"><select id="leave-year" data-ch="leave-year" aria-label="السنة">' + years.map((x) => '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' });
+    out += card('أرصدة الإجازات', bal, { flush: true, note: 'الرصيد الحالي = الرصيد المدوّر + ما يُكتسب بنهاية كل شهر بعده − الإجازات السنوية المعتمدة بعده. الموظف بلا رصيد مدوّر يُحسب له رصيد السنة كاملة. الإجازة الطارئة تظهر منفصلة ولا تخصم من السنوية.', actions: '<label class="field" style="min-width:7rem"><select id="leave-year" data-ch="leave-year" aria-label="السنة">' + years.map((x) => '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' });
     const list = S.leaves.filter((l) => (!UI.leaveStatus || l.status === UI.leaveStatus) && (!UI.leaveEmp || l.employee_id === UI.leaveEmp)).sort((a, b) => b.start.localeCompare(a.start));
     const tools = '<div class="toolbar"><label class="field"><span>الموظف</span><select id="leave-emp" data-ch="leave-emp">' + empOpts(UI.leaveEmp, 'الكل', true) + '</select></label><label class="field"><span>الحالة</span><select id="leave-status" data-ch="leave-status">' + opts(LEAVE_S, UI.leaveStatus, 'الكل') + '</select></label></div>';
     const tbl = list.length ? '<div class="tbl-wrap" style="margin-top:.8rem"><table class="tbl"><thead><tr><th>الموظف</th><th>النوع</th><th>من</th><th>إلى</th><th class="n">أيام العمل</th><th>الحالة</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
@@ -2147,9 +2147,9 @@ function amountWordsJOD(v) {
     const bal = recs(activeEmps().map((e) => { const b = leaveBalance(c, e, y, t); return rec({
       k: 'lb:' + e.id, av: e.name, title: esc(shortName(e.name)), sub: 'السنوية ' + int(b.perYear) + ' يوماً في السنة',
       end: '<b class="num' + (b.left < 0 ? ' due-bad' : '') + '">' + fnum(b.left) + '</b><small>الرصيد الحالي</small>',
-      more: stats([[b.mode === 'open' ? 'المدوّر في ' + dShort(b.open) : 'الرصيد المدوّر', b.mode === 'open' || b.base ? fnum(b.base) : '—'], [b.mode === 'open' ? 'المكتسب بعده' : 'مكتسب ' + esc(y), fnum(b.earned)], ['المأخوذ', fnum(b.annual)], ['مرضية', int(b.sick) + ' / ' + int(S.settings.sick_leave)], ['طارئة', int(b.emergency)], ['بدون راتب', int(b.unpaid)]]),
+      more: stats([[b.mode === 'open' ? 'المدوّر في ' + dShort(b.open) : 'الرصيد المدوّر', b.mode === 'open' || b.base ? fnum(b.base) : '—'], [b.mode === 'open' ? 'المكتسب بعده' : 'مكتسب ' + esc(y), fnum(b.earned)], ['المأخوذ سنوياً', fnum(b.annual)], ['مرضية', int(b.sick) + ' / ' + int(S.settings.sick_leave)], ['طارئة', int(b.emergency)], ['بدون راتب', int(b.unpaid)]]),
     }); }));
-    out += sect('lv:bal', 'أرصدة الإجازات', '<label class="field" style="max-width:9rem;margin-bottom:.6rem"><span>السنة</span><select id="leave-year" data-ch="leave-year">' + years.map((x) => '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' + bal + '<p class="note" style="margin-top:.6rem">الرصيد الحالي = المدوّر + ما يُكتسب بنهاية كل شهر − السنوية المعتمدة بعده.</p>', { open: true, flush: true });
+    out += sect('lv:bal', 'أرصدة الإجازات', '<label class="field" style="max-width:9rem;margin-bottom:.6rem"><span>السنة</span><select id="leave-year" data-ch="leave-year">' + years.map((x) => '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' + bal + '<p class="note" style="margin-top:.6rem">الرصيد الحالي = المدوّر + ما يُكتسب بنهاية كل شهر − الإجازات السنوية المعتمدة بعده. الإجازات الطارئة لا تخصم من الرصيد السنوي.</p>', { open: true, flush: true });
     const cards = list.length ? recs(list.map((l) => rec({
       k: 'lv:' + l.id, av: empName(l.employee_id), title: esc(shortName(empName(l.employee_id))),
       sub: esc(LEAVE_T[l.type] || l.type) + ' · ' + dShort(l.start) + ' – ' + dShort(l.end) + ' · <span class="num">' + int(l.days) + '</span> يوم', end: chip(LEAVE_S[l.status] || ['—', '']),
@@ -2349,24 +2349,55 @@ function amountWordsJOD(v) {
     const man = (S.manual[date] && S.manual[date].rec && S.manual[date].rec[empId]) || null;
     const punches = (view.p || []).slice().sort();
     const first = punches[0] || '', last = punches.length > 1 ? punches[punches.length - 1] : '';
+    const typeValue = r.leave && r.leave.type === 'emergency' ? 'emergency' : r.leave ? 'leave' : (man && man.mark === 'office' ? 'office' : man && man.mark === 'field' ? 'field' : '');
+    const typeOptions = (r.fieldStanding || (man && man.mark === 'office'))
+      ? '<option value=""' + (typeValue === '' ? ' selected' : '') + '>عمل خارجي دائم (حسب ملف الموظف)</option><option value="office"' + (typeValue === 'office' ? ' selected' : '') + '>بالمكتب — حسب البصمة</option>'
+      : '<option value=""' + (typeValue === '' ? ' selected' : '') + '>حسب البصمة</option><option value="field"' + (typeValue === 'field' ? ' selected' : '') + '>عمل خارجي (عند عميل أو دائرة حكومية)</option>';
+    const leaveOption = r.leave && r.leave.type !== 'emergency' ? '<option value="leave" selected>إجازة ' + esc(LEAVE_T[r.leave.type] || r.leave.type) + ' مسجلة</option>' : '';
+    const emergencyOption = '<option value="emergency"' + (typeValue === 'emergency' ? ' selected' : '') + '>إجازة طارئة — معتمدة ولا تخصم من الرصيد السنوي</option>';
+    const printEmergency = r.leave && r.leave.type === 'emergency' ? '<button type="button" class="btn" data-act="leave-print" data-id="' + esc(r.leave.id) + '">طباعة نموذج الإجازة</button>' : '';
     openModal({
       title: 'حركة ' + esc(e.name),
       body: '<p class="note" style="margin:0">' + esc(F.full.format(dateObj(date))) + ' · ' + chip(ST[r.status] || ['—', '']) + '</p>' +
         (punches.length ? '<p class="note" style="margin:0">بصمات الجهاز: <span class="num">' + punches.map(t12).join(' · ') + '</span></p>' : '<p class="note" style="margin:0">لا توجد بصمات من الجهاز لهذا اليوم. يمكنك إدخال الدخول والخروج يدوياً.</p>') +
         (r.filled ? '<p class="note" style="margin:0">بصمة ناقصة: اعتبر النظام ' + (r.filled === 'in' ? 'الدخول' : 'الخروج') + ' <span class="num">' + t12(r[r.filled]) + '</span> تلقائياً. إذا كان الوقت الحقيقي غير ذلك فأدخله هنا.</p>' : '') +
         '<div class="form-grid"><label class="field"><span>وقت الدخول</span><input type="time" name="in" value="' + esc((man && man.in) || first) + '"></label><label class="field"><span>وقت الخروج</span><input type="time" name="out" value="' + esc((man && man.out) || last) + '"></label>' +
-        '<label class="field wide-p"><span>نوع اليوم</span><select name="mark">' + (r.fieldStanding || (man && man.mark === 'office') ? '<option value="">عمل خارجي دائم (حسب ملف الموظف)</option><option value="office"' + (man && man.mark === 'office' ? ' selected' : '') + '>بالمكتب — حسب البصمة</option>' : '<option value="">حسب البصمة</option><option value="field"' + (man && man.mark === 'field' ? ' selected' : '') + '>عمل خارجي (عند عميل أو دائرة حكومية)</option>') + '</select></label>' +
+        '<label class="field wide-p"><span>نوع اليوم</span><select name="mark">' + typeOptions + leaveOption + emergencyOption + '</select></label>' +
+        (typeValue === 'emergency' ? '<p class="note full" style="margin:0">الإجازة الطارئة سجل إجازة معتمد لهذا اليوم، والبصمات تبقى محفوظة. يُفتح نموذج الطباعة بعد الحفظ.</p>' : '<p class="note full" style="margin:0">اختيار الإجازة الطارئة ينشئ سجلاً معتمداً لهذا اليوم ويفتح نموذج الطباعة، دون تغيير البصمات. احفظ أي تعديل للوقت أو الملاحظة أولاً.</p>') +
         '<label class="field full"><span>ملاحظة</span><input type="text" name="note" value="' + esc((man && man.note) || '') + '" placeholder="مثل: نسي البصمة، مراجعة دائرة الضريبة"></label></div>',
       submit: 'حفظ',
-      footLeft: man ? '<button type="button" class="btn btn-danger" data-act="att-clear" data-emp="' + esc(empId) + '" data-date="' + date + '">إلغاء التعديل اليدوي</button>' : '',
+      footLeft: (man ? '<button type="button" class="btn btn-danger" data-act="att-clear" data-emp="' + esc(empId) + '" data-date="' + date + '">إلغاء التعديل اليدوي</button>' : '') + printEmergency,
       onSubmit: async (v) => {
+        if (v.mark === 'emergency') {
+          if (r.status === 'na' || r.sc.type !== 'work' || !countLeaveDays(ctx(), date, date)) throw 'لا يمكن تسجيل إجازة طارئة في يوم عطلة أو يوم لا يُحسب ضمن أيام العمل.';
+          if ((v.in || '') !== ((man && man.in) || first) || (v.out || '') !== ((man && man.out) || last) || (v.note || '') !== ((man && man.note) || '')) throw 'احفظ تعديلات الوقت أو الملاحظة أولاً، ثم سجّل الإجازة الطارئة.';
+          const conflicts = S.leaves.filter((l) => l.employee_id === empId && l.status !== 'rejected' && l.start <= date && l.end >= date);
+          if (conflicts.some((l) => l.type !== 'emergency' || l.start !== date || l.end !== date)) throw 'يوجد سجل إجازة آخر يغطي هذا اليوم. عدّله من صفحة الإجازات أولاً.';
+          const existing = conflicts.find((l) => l.type === 'emergency');
+          let id;
+          if (existing) {
+            id = existing.id;
+            if (existing.status === 'pending') {
+              const { id: leaveId, ...rest } = existing;
+              await put('leaves/' + leaveId, { ...rest, status: 'approved', days: 1 });
+            }
+          } else {
+            id = newId('lv-');
+            await put('leaves/' + id, { employee_id: empId, type: 'emergency', status: 'approved', start: date, end: date, days: 1, note: '', created: new Date().toISOString() });
+          }
+          toast(existing ? 'الإجازة الطارئة مسجلة' : 'سُجلت الإجازة الطارئة ليوم عمل واحد');
+          setTimeout(() => printLeave(id), 250);
+          return;
+        }
+        if (r.leave && v.mark !== 'leave') throw 'يوجد سجل إجازة معتمد لهذا اليوم. عدّله أو احذفه من صفحة الإجازات أولاً.';
         if (v.in && v.out && toMin(v.out) <= toMin(v.in)) throw 'وقت الخروج يجب أن يكون بعد وقت الدخول.';
         const doc = clean(S.manual[date] || { rec: {} });
         doc.rec = doc.rec || {};
         const m = {};
         if (v.in && v.in !== first) m.in = v.in;
         if (v.out && v.out !== last) m.out = v.out;
-        if (v.mark) m.mark = v.mark;
+        if (v.mark === 'leave') { if (man && man.mark) m.mark = man.mark; }
+        else if (v.mark) m.mark = v.mark;
         if (v.note) m.note = v.note;
         if (Object.keys(m).length) doc.rec[empId] = m; else delete doc.rec[empId];
         await put('days/' + date, doc);
@@ -2950,6 +2981,9 @@ function amountWordsJOD(v) {
     const st = S.settings, e = empById(l.employee_id) || { name: '—' }, type = LEAVE_T[l.type] || l.type;
     const ret = returnDate(l.end), ref = 'LV-' + l.start.slice(0, 4) + '-' + String(l.id || '').slice(-5).toUpperCase();
     const row = (k, v) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>';
+    const requestText = l.type === 'emergency' && l.status === 'approved'
+      ? 'تم اعتماد إجازة طارئة لمدة (' + int(l.days) + ') يوم عمل، اعتباراً من يوم ' + fullDay(l.start) + ' ولغاية يوم ' + fullDay(l.end) + '.'
+      : 'أرجو الموافقة على منحي إجازة ' + type + ' لمدة (' + int(l.days) + ') ' + (Number(l.days) >= 3 && Number(l.days) <= 10 ? 'أيام' : 'يوم') + ' عمل، اعتباراً من يوم ' + fullDay(l.start) + ' ولغاية يوم ' + fullDay(l.end) + '، على أن أباشر عملي يوم ' + fullDay(ret) + '.';
     let balance = '';
     if (l.type === 'annual') {
       const b = leaveBalance(ctx(), e, l.start.slice(0, 4), todayStr());
@@ -2967,7 +3001,7 @@ function amountWordsJOD(v) {
       row('من تاريخ', esc(fullDay(l.start))) + row('إلى تاريخ', esc(fullDay(l.end))) + row('مدة الإجازة', daysAr(Number(l.days), int(l.days)) + ' عمل') +
       row('تاريخ المباشرة', esc(fullDay(ret))) + row('حالة الطلب', esc((LEAVE_S[l.status] || ['—'])[0])) + (l.note ? row('ملاحظات', esc(l.note)) : '') + '</table>' +
       balance +
-      '<p class="req">أرجو الموافقة على منحي إجازة ' + esc(type) + ' لمدة (' + int(l.days) + ') ' + (Number(l.days) >= 3 && Number(l.days) <= 10 ? 'أيام' : 'يوم') + ' عمل، اعتباراً من يوم ' + esc(fullDay(l.start)) + ' ولغاية يوم ' + esc(fullDay(l.end)) + '، على أن أباشر عملي يوم ' + esc(fullDay(ret)) + '.</p>' +
+      '<p class="req">' + esc(requestText) + '</p>' +
       '<div class="sign"><div>توقيع الموظف</div><div>المدير المباشر</div><div>اعتماد المدير العام</div></div>' +
       '<div class="stamp">ختم الشركة</div>'], css, 'صادر من نظام الموارد البشرية');
   }
